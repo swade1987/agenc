@@ -204,6 +204,7 @@ func TestNewServerSelectsRexBackend(t *testing.T) {
 		{name: "tmux", config: "terminalBackend: tmux\n", want: "tmux"},
 		{name: "rex", config: "terminalBackend: rex\n", want: "rex"},
 		{name: "unknown falls back", config: "terminalBackend: screen\n", want: "tmux"},
+		{name: "not YAML falls back", config: "terminalBackend: [rex\n  : {\n", want: "tmux"},
 		// An error elsewhere in config.yml must not change the backend: a Rex
 		// user falling back to tmux would have every Rex pane cleared by
 		// startup pane reconciliation.
