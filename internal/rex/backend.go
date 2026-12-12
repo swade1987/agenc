@@ -6,8 +6,11 @@ package rex
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/mieubrisse/stacktrace"
 
@@ -510,4 +513,133 @@ func (b *Backend) SendKeys(paneID string, keys []string) error {
 		}
 	}
 	return flush()
+}
+
+// compile-time check that Backend implements terminal.Backend.
+var _ terminal.Backend = (*Backend)(nil)
+
+// shellQuote single-quotes s for a POSIX shell.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// respawnScript is the sh -c script the replacement block runs: wait for the
+// old block's child (oldPID, skipped when 0) to exit, then exec command through
+// sh -c. The exec keeps the block's child PID equal to the program's PID, which
+// pane reconciliation matches against wrapper PIDs.
+func respawnScript(oldPID int, command string) string {
+	run := "exec sh -c " + shellQuote(command)
+	if oldPID <= 0 {
+		return run
+	}
+	return "while kill -0 " + strconv.Itoa(oldPID) + " 2>/dev/null; do sleep 0.1; done; " + run
+}
+
+type newBlockOptions struct {
+	Shell   string   `json:"shell"`
+	Login   bool     `json:"login"`
+	Command []string `json:"command"`
+}
+
+type newBlockRequest struct {
+	SessionID string          `json:"session_id"`
+	Flavor    string          `json:"flavor"`
+	Options   newBlockOptions `json:"options"`
+}
+
+type moveBlockRequest struct {
+	SessionID     string `json:"session_id"`
+	BlockID       string `json:"block_id"`
+	AnchorBlockID string `json:"anchor_block_id"`
+}
+
+// apiCall runs `rex api call method <json of req>`.
+func (b *Backend) apiCall(method string, req any) ([]byte, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, stacktrace.Propagate(err, "cannot encode Rex %v request", method)
+	}
+	out, err := b.rex("api", "call", method, string(body))
+	if err != nil {
+		return nil, stacktrace.Propagate(err, "Rex %v failed", method)
+	}
+	return out, nil
+}
+
+// RespawnPane emulates tmux respawn-pane, which Rex lacks. It places a
+// replacement block beside the old one before beforeRespawn stops the old
+// wrapper; the replacement waits for the old child to exit, then execs command.
+// When the old program exits Rex closes its block, and the window survives
+// because it still holds the replacement. Rex block IDs are not reused, so the
+// returned ID always differs from paneID and the server persists it. A
+// beforeRespawn error closes the replacement and is returned unwrapped.
+func (b *Backend) RespawnPane(paneID, command string, beforeRespawn func() error) (string, error) {
+	out, err := b.rex("block", "inspect", paneID, "--json")
+	if err != nil {
+		return "", fmt.Errorf("rex pane %s no longer exists", paneID)
+	}
+	info, err := parseBlockInspect(out)
+	if err != nil {
+		return "", err
+	}
+
+	out, err = b.rex("block", "call", "-b", paneID, "process")
+	if err != nil {
+		return "", stacktrace.Propagate(err, "failed to read the process of Rex block '%v'", paneID)
+	}
+	oldPID, err := parseProcessPID(out)
+	if err != nil {
+		return "", err
+	}
+
+	// shell "none" with login false runs sh directly, so sh (then, by exec, the
+	// program) is the block's child. Left out, login is true and the child is
+	// /usr/bin/login, which breaks reconciliation's PID match (seen live).
+	out, err = b.apiCall("session.new_block", newBlockRequest{
+		SessionID: info.SessionID,
+		Flavor:    "com.superlogical.terminal.shell",
+		Options:   newBlockOptions{Shell: "none", Command: []string{"sh", "-c", respawnScript(oldPID, command)}},
+	})
+	if err != nil {
+		return "", err
+	}
+	var created struct {
+		BlockID string `json:"block_id"`
+	}
+	if err := json.Unmarshal(out, &created); err != nil {
+		return "", stacktrace.Propagate(err, "cannot parse Rex session.new_block output")
+	}
+	if created.BlockID == "" {
+		return "", stacktrace.NewError("Rex session.new_block returned no block ID")
+	}
+	newID := created.BlockID
+
+	if _, err := b.apiCall("session.move_block", moveBlockRequest{
+		SessionID: info.SessionID, BlockID: newID, AnchorBlockID: paneID,
+	}); err != nil {
+		b.closeBlock(newID)
+		return "", err
+	}
+
+	if beforeRespawn != nil {
+		if err := beforeRespawn(); err != nil {
+			b.closeBlock(newID)
+			return "", err
+		}
+	}
+
+	// The old block normally closed with its program; close it if it lingers.
+	if b.PaneExists(paneID) {
+		if _, err := b.rex("block", "close", paneID); err != nil {
+			return "", stacktrace.Propagate(err, "failed to close old Rex block '%v'", paneID)
+		}
+	}
+	return newID, nil
+}
+
+// closeBlock closes a block, best effort.
+func (b *Backend) closeBlock(blockID string) {
+	if _, err := b.rex("block", "close", blockID); err != nil {
+		b.logger.Printf("rex: cannot close block '%v': %v", blockID, err)
+	}
 }
