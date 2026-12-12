@@ -47,7 +47,7 @@ Legend: **EXERCISED** means I ran it and saw the result. **HELP-TEXT ONLY** mean
 3. Window rename, and whether the OSC title overrides it
 --------------------------------------------------------
 
-- **`rex window rename [-s S] WINDOW LABEL`** (API `session.set_window_label`, up to 128 characters). It fires the `window_label_changed` event. EXERCISED.
+- **`rex window rename [-s S] WINDOW LABEL`** (API `session.set_window_label`, up to 128 characters). It fires the `window_label_changed` event. EXERCISED. A LABEL starting with `-` is parsed as a flag (`unknown shorthand flag: 'x' in -x title`, exit 2); putting `--` before it works (`rex window rename -s S W -- '-x title'` set the label to `-x title`). EXERCISED 2026-12-12 in a throwaway session.
 - After I renamed the window to "agenc: my-mission", a program in it emitted `OSC 2;OSC-TITLE-FROM-PROGRAM`. **The window label was unchanged** in `window inspect`, `window ls` and `session.view`. The title lives separately on the terminal block: `rex block call -b B title` and the `terminal.title_changed` event. EXERCISED at the server data level.
 - Not verified: **what the Mac and iOS apps draw on the tab** when a window has both an explicit label and a terminal title. The settings doc says "Prefer Generated Titles: Names tabs after the running program instead of the title a shell sets", which implies tabs show terminal titles in some cases. The precedence between an explicit window label and a title is not documented. Unlabelled windows get "Window <8 hex>". This needs a visual check in the app.
 - Block labels exist separately: `rex block rename`, and `--label` on split and run.

@@ -338,7 +338,7 @@ func TestSetTitleRenamesSoleBlockWindow(t *testing.T) {
 	f := &fakeRex{answers: map[string][]byte{
 		inspectW1:  inspectJSON("session:w", "window:x"),
 		lsWindowsW: windowsJSON("block:w1"),
-		"--autostart=false window rename -s session:w window:x my title": nil,
+		"--autostart=false window rename -s session:w window:x -- my title": nil,
 	}}
 	applied, err := newTestBackend(f).SetTitle("block:w1", "my title")
 	if !applied || err != nil {

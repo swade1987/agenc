@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/mieubrisse/stacktrace"
 
@@ -22,8 +23,13 @@ type Backend struct {
 	poolSessionName string
 	logger          interface{ Printf(string, ...any) }
 
-	// run executes rex and returns stdout only. Tests replace it.
+	// run executes rex and returns stdout only; a failure's error carries
+	// rex's stderr. Tests replace it.
 	run func(args ...string) ([]byte, error)
+
+	// ensureMu serialises EnsureSession's check-then-create, which concurrent
+	// mission restores reach through CreatePoolWindow and EnsurePool.
+	ensureMu sync.Mutex
 }
 
 // NewBackend returns a Rex backend whose pool session is labelled poolSessionName.
@@ -32,9 +38,22 @@ func NewBackend(poolSessionName string, logger interface{ Printf(string, ...any)
 		poolSessionName: poolSessionName,
 		logger:          logger,
 		run: func(args ...string) ([]byte, error) {
-			return exec.Command("rex", args...).Output()
+			return outputWithStderr(exec.Command("rex", args...))
 		},
 	}
+}
+
+// outputWithStderr runs cmd and returns its stdout. On a non-zero exit the
+// returned error includes the trimmed stderr, which is where rex says why it
+// failed; exec's own error would read only "exit status 1".
+func outputWithStderr(cmd *exec.Cmd) ([]byte, error) {
+	out, err := cmd.Output()
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+			return out, fmt.Errorf("%w: %s", err, stderr)
+		}
+	}
+	return out, err
 }
 
 func (b *Backend) Name() string { return "rex" }
@@ -180,16 +199,30 @@ func (b *Backend) RequireRunning() error {
 // EnsurePool creates the pool session when no session carries its label.
 func (b *Backend) EnsurePool() error { return b.EnsureSession(b.poolSessionName) }
 
-// EnsureSession creates a session labelled name only when none has that label.
+// idPrefix starts every Rex session ID. SessionOfPane and LinkedSessions name
+// an unlabelled session by its ID, so a name with this prefix is an ID.
+const idPrefix = "session:"
+
+// EnsureSession creates a session labelled name only when no session has that
+// label or ID. An ID-shaped name that matches nothing is never created: rex
+// new would make a junk session labelled with the ID, so it logs and returns
+// nil and leaves the caller's next call on that session to report the real
+// error. Calls are serialised so concurrent callers create a session once.
 func (b *Backend) EnsureSession(name string) error {
+	b.ensureMu.Lock()
+	defer b.ensureMu.Unlock()
 	sessions, err := b.listSessions()
 	if err != nil {
 		return err
 	}
 	for _, s := range sessions {
-		if s.Label == name {
+		if s.Label == name || s.ID == name {
 			return nil
 		}
+	}
+	if strings.HasPrefix(name, idPrefix) {
+		b.logger.Printf("rex: session '%v' no longer exists; not creating a session labelled with an ID", name)
+		return nil
 	}
 	if _, err := b.rex("new", name); err != nil {
 		return stacktrace.Propagate(err, "failed to create Rex session '%v'", name)
@@ -454,7 +487,7 @@ func (b *Backend) SetTitle(paneID, title string) (bool, error) {
 	if len(ids) != 1 {
 		return false, nil
 	}
-	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, title); err != nil {
+	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, "--", title); err != nil {
 		return false, stacktrace.Propagate(err, "failed to rename Rex window '%v'", info.Block.WindowID)
 	}
 	return true, nil
