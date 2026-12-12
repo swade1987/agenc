@@ -1,7 +1,6 @@
 package rex
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -392,13 +391,14 @@ const (
 // respawnFake answers the rex calls RespawnPane makes and logs each call, plus
 // beforeRespawn, into one ordered event list.
 type respawnFake struct {
-	events      []string
-	calls       [][]string
-	oldGone     bool   // the old block no longer inspects after beforeRespawn
-	missing     bool   // the old block never inspects
-	processJSON string // answer to `block call process`
-	newBlockReq map[string]any
-	moveReq     map[string]any
+	events        []string
+	calls         [][]string
+	oldGone       bool   // the old block no longer inspects after beforeRespawn
+	missing       bool   // the old block never inspects
+	closeOldRaces bool   // block close OLD fails because Rex auto-closed it first
+	closedOld     bool   // set once the race has removed the old block
+	processJSON   string // answer to `block call process`
+	splitArgs     []string
 }
 
 func (f *respawnFake) run(args ...string) ([]byte, error) {
@@ -407,30 +407,26 @@ func (f *respawnFake) run(args ...string) ([]byte, error) {
 	switch {
 	case joined == "block inspect "+respawnOld+" --json":
 		f.events = append(f.events, "inspect-old")
-		if f.missing || (f.oldGone && contains(f.events, "before")) {
+		if f.missing || f.closedOld || (f.oldGone && contains(f.events, "before")) {
 			return nil, errors.New("block not found")
 		}
 		return inspectJSON(respawnSession, "window:x"), nil
 	case joined == "block call -b "+respawnOld+" process":
 		f.events = append(f.events, "process-old")
 		return []byte(f.processJSON), nil
-	case len(args) == 5 && args[1] == "api" && args[2] == "call" && args[3] == "session.new_block":
-		f.events = append(f.events, "new_block")
-		if err := json.Unmarshal([]byte(args[4]), &f.newBlockReq); err != nil {
-			return nil, err
-		}
-		return []byte(`{"block_id":"` + respawnNew + `","revision":3}`), nil
-	case len(args) == 5 && args[1] == "api" && args[2] == "call" && args[3] == "session.move_block":
-		f.events = append(f.events, "move_block")
-		if err := json.Unmarshal([]byte(args[4]), &f.moveReq); err != nil {
-			return nil, err
-		}
-		return []byte(`{"created_split_id":"split:a","revision":4}`), nil
+	case len(args) > 1 && args[1] == "split":
+		f.events = append(f.events, "split")
+		f.splitArgs = args
+		return []byte(`{"anchor_id":"` + respawnOld + `","block_ids":["` + respawnNew + `"],"split_ids":["split:a"],"revision":4}`), nil
 	case joined == "block close "+respawnNew:
 		f.events = append(f.events, "close-new")
 		return nil, nil
 	case joined == "block close "+respawnOld:
 		f.events = append(f.events, "close-old")
+		if f.closeOldRaces {
+			f.closedOld = true
+			return nil, errors.New("block not found")
+		}
 		return nil, nil
 	}
 	return nil, errors.New("unexpected rex call: " + strings.Join(args, " "))
@@ -451,19 +447,23 @@ func respawnBackend(f *respawnFake) *Backend {
 	return b
 }
 
+func (f *respawnFake) before(err error) func() error {
+	return func() error {
+		f.events = append(f.events, "before")
+		return err
+	}
+}
+
 func TestRespawnCreatesReplacementBeforeStopping(t *testing.T) {
 	f := &respawnFake{oldGone: true, processJSON: `{"child":{"pid":4242}}`}
-	newID, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", func() error {
-		f.events = append(f.events, "before")
-		return nil
-	})
+	newID, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if newID != respawnNew {
 		t.Errorf("new ID = %q, want %q", newID, respawnNew)
 	}
-	want := []string{"inspect-old", "process-old", "new_block", "move_block", "before", "inspect-old"}
+	want := []string{"inspect-old", "process-old", "split", "before", "inspect-old"}
 	if !reflect.DeepEqual(f.events, want) {
 		t.Errorf("events = %v, want %v", f.events, want)
 	}
@@ -472,35 +472,23 @@ func TestRespawnCreatesReplacementBeforeStopping(t *testing.T) {
 			t.Errorf("call without --autostart=false: %v", c)
 		}
 	}
-
-	if f.newBlockReq["session_id"] != respawnSession || f.newBlockReq["flavor"] != "com.superlogical.terminal.shell" {
-		t.Errorf("new_block request = %v", f.newBlockReq)
-	}
-	opts, _ := f.newBlockReq["options"].(map[string]any)
-	if opts["shell"] != "none" || opts["login"] != false {
-		t.Errorf("options shell=%v login=%v, want none and false", opts["shell"], opts["login"])
-	}
-	wantCmd := []any{"sh", "-c", "while kill -0 4242 2>/dev/null; do sleep 0.1; done; exec sh -c 'echo hi'"}
-	if !reflect.DeepEqual(opts["command"], wantCmd) {
-		t.Errorf("options.command = %#v, want %#v", opts["command"], wantCmd)
-	}
-	wantMove := map[string]any{"session_id": respawnSession, "block_id": respawnNew, "anchor_block_id": respawnOld}
-	if !reflect.DeepEqual(f.moveReq, wantMove) {
-		t.Errorf("move_block request = %v, want %v", f.moveReq, wantMove)
+	// rex split, like rex window new, gives the block the login environment
+	// and runs the command as the block's child (verified live).
+	wantSplit := []string{"--autostart=false", "split", "-s", respawnSession, "-b", respawnOld, "--focus=false", "--json", "--",
+		"sh", "-c", "while kill -0 4242 2>/dev/null; do sleep 0.1; done; exec sh -c 'echo hi'"}
+	if !reflect.DeepEqual(f.splitArgs, wantSplit) {
+		t.Errorf("split argv = %q, want %q", f.splitArgs, wantSplit)
 	}
 }
 
 func TestRespawnStopFailureClosesReplacement(t *testing.T) {
 	f := &respawnFake{processJSON: `{"child":{"pid":4242}}`}
 	stopErr := errors.New("failed to stop wrapper: boom")
-	_, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", func() error {
-		f.events = append(f.events, "before")
-		return stopErr
-	})
+	_, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(stopErr))
 	if err != stopErr {
 		t.Fatalf("err = %v, want the beforeRespawn error unwrapped", err)
 	}
-	want := []string{"inspect-old", "process-old", "new_block", "move_block", "before", "close-new"}
+	want := []string{"inspect-old", "process-old", "split", "before", "close-new"}
 	if !reflect.DeepEqual(f.events, want) {
 		t.Errorf("events = %v, want %v", f.events, want)
 	}
@@ -508,14 +496,28 @@ func TestRespawnStopFailureClosesReplacement(t *testing.T) {
 
 func TestRespawnClosesOldBlockWhenStillPresent(t *testing.T) {
 	f := &respawnFake{processJSON: `{"child":{"pid":4242}}`}
-	if _, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", func() error {
-		f.events = append(f.events, "before")
-		return nil
-	}); err != nil {
+	if _, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(nil)); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.events) == 0 || f.events[len(f.events)-1] != "close-old" {
 		t.Errorf("events = %v, want close-old last", f.events)
+	}
+}
+
+// Rex can auto-close the old block between the existence check and the close.
+// A close that fails because the block is gone is success.
+func TestRespawnOldBlockClosedDuringFinalClose(t *testing.T) {
+	f := &respawnFake{processJSON: `{"child":{"pid":4242}}`, closeOldRaces: true}
+	newID, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(nil))
+	if err != nil {
+		t.Fatalf("err = %v, want success when the old block vanished during close", err)
+	}
+	if newID != respawnNew {
+		t.Errorf("new ID = %q", newID)
+	}
+	want := []string{"inspect-old", "process-old", "split", "before", "inspect-old", "close-old", "inspect-old"}
+	if !reflect.DeepEqual(f.events, want) {
+		t.Errorf("events = %v, want %v", f.events, want)
 	}
 }
 
@@ -528,20 +530,38 @@ func TestRespawnMissingPaneFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "no longer exists") {
 		t.Fatalf("err = %v, want a 'no longer exists' error", err)
 	}
-	if contains(f.events, "new_block") {
+	if contains(f.events, "split") {
 		t.Errorf("no replacement may be created for a missing pane: %v", f.events)
 	}
 }
 
-func TestRespawnWithoutChildPIDSkipsWait(t *testing.T) {
-	f := &respawnFake{oldGone: true, processJSON: `{"last_exit":{"code":0},"child":null}`}
-	if _, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", nil); err != nil {
+// With no old child to wait for, the replacement would start at once and write
+// the mission PID file that beforeRespawn's stopWrapper reads, so stopWrapper
+// would kill the new wrapper. beforeRespawn must therefore run first.
+func TestRespawnWithoutChildPIDStopsFirst(t *testing.T) {
+	f := &respawnFake{processJSON: `{"last_exit":{"code":0},"child":null}`}
+	if _, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(nil)); err != nil {
 		t.Fatal(err)
 	}
-	opts, _ := f.newBlockReq["options"].(map[string]any)
-	wantCmd := []any{"sh", "-c", "exec sh -c 'echo hi'"}
-	if !reflect.DeepEqual(opts["command"], wantCmd) {
-		t.Errorf("options.command = %#v, want %#v", opts["command"], wantCmd)
+	want := []string{"inspect-old", "process-old", "before", "split", "inspect-old", "close-old"}
+	if !reflect.DeepEqual(f.events, want) {
+		t.Errorf("events = %v, want %v", f.events, want)
+	}
+	if got := f.splitArgs[len(f.splitArgs)-1]; got != "exec sh -c 'echo hi'" {
+		t.Errorf("script = %q, want no wait loop", got)
+	}
+}
+
+func TestRespawnWithoutChildPIDStopFailureCreatesNothing(t *testing.T) {
+	f := &respawnFake{processJSON: `{"child":null}`}
+	stopErr := errors.New("failed to stop wrapper: boom")
+	_, err := respawnBackend(f).RespawnPane(respawnOld, "echo hi", f.before(stopErr))
+	if err != stopErr {
+		t.Fatalf("err = %v, want the beforeRespawn error unwrapped", err)
+	}
+	want := []string{"inspect-old", "process-old", "before"}
+	if !reflect.DeepEqual(f.events, want) {
+		t.Errorf("events = %v, want %v", f.events, want)
 	}
 }
 
