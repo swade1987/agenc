@@ -31,8 +31,11 @@ type Backend interface {
 	KillOtherPanesInWindow(keepPaneID string)  // best-effort side-pane cleanup, logs failures
 	PaneInSession(paneID, session string) bool // false on any failure; asks about one named session
 	PaneExists(paneID string) bool             // pane is alive wherever it is shown; false on any failure
-	// ListMissionPanes returns every pane created by CreatePoolWindow that is
-	// still alive, wherever it is currently shown. withPIDs asks for each pane's
+	// ListMissionPanes includes every live mission pane, wherever it is shown.
+	// It may include panes that are not missions (the Rex backend lists every
+	// block in every session), so callers must match results against known
+	// missions (by wrapper PID or stored pane ID) and must not treat the list as
+	// missions-only. withPIDs asks for each pane's
 	// root PID; when false, PID may be 0, which lets a backend skip a per-pane
 	// lookup.
 	ListMissionPanes(withPIDs bool) ([]PaneInfo, error)

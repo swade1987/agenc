@@ -52,6 +52,7 @@ const (
 
 func TestCreatePoolWindowArgs(t *testing.T) {
 	f := &fakeRex{answers: map[string][]byte{
+		"--autostart=false ls --json": []byte(`{"sessions":[{"session_id":"session:p","label":"pool"}]}`),
 		"--autostart=false window new -s pool mission-1 --focus=false --json -- sh -c echo hi; sleep 1": fixture(t, "window-new.json"),
 	}}
 	id, err := newTestBackend(f).CreatePoolWindow("mission-1", "echo hi; sleep 1")
@@ -62,7 +63,7 @@ func TestCreatePoolWindowArgs(t *testing.T) {
 		t.Errorf("got block id %q", id)
 	}
 	want := []string{"--autostart=false", "window", "new", "-s", "pool", "mission-1", "--focus=false", "--json", "--", "sh", "-c", "echo hi; sleep 1"}
-	if len(f.calls) != 1 || !reflect.DeepEqual(f.calls[0], want) {
+	if len(f.calls) != 2 || !reflect.DeepEqual(f.calls[1], want) {
 		t.Errorf("argv = %v, want %v", f.calls, want)
 	}
 }
@@ -182,5 +183,23 @@ func TestQueriesDegradeWhenRexFails(t *testing.T) {
 	}
 	if b.Name() != "rex" {
 		t.Error("Name")
+	}
+}
+
+func TestCreatePoolWindowEnsuresPoolFirst(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		"--autostart=false ls --json": []byte(`{"sessions":[{"session_id":"session:w","label":"work"}]}`),
+		"--autostart=false new pool":  nil,
+		"--autostart=false window new -s pool m --focus=false --json -- sh -c true": fixture(t, "window-new.json"),
+	}}
+	if _, err := newTestBackend(f).CreatePoolWindow("m", "true"); err != nil {
+		t.Fatal(err)
+	}
+	var seq []string
+	for _, c := range f.calls {
+		seq = append(seq, c[1])
+	}
+	if !reflect.DeepEqual(seq, []string{"ls", "new", "window"}) {
+		t.Errorf("call order = %v, want [ls new window]", seq)
 	}
 }

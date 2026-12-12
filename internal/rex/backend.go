@@ -175,6 +175,10 @@ func (b *Backend) EnsureSession(name string) error {
 // sh -c (Rex runs a command directly unless given a shell) and returns its
 // block ID.
 func (b *Backend) CreatePoolWindow(windowName, command string) (string, error) {
+	// Self-heal like tmux: the pool may have been killed since the server started.
+	if err := b.EnsurePool(); err != nil {
+		return "", err
+	}
 	out, err := b.rex("window", "new", "-s", b.poolSessionName, windowName, "--focus=false", "--json", "--", "sh", "-c", command)
 	if err != nil {
 		return "", stacktrace.Propagate(err, "failed to create Rex pool window '%v'", windowName)
@@ -284,7 +288,10 @@ func (b *Backend) allBlocks() ([]sessionBlock, error) {
 	return result, nil
 }
 
-// ListMissionPanes returns every block in every session. PIDs come from
+// ListMissionPanes returns every block in every session, so it includes every
+// live mission pane wherever it is shown, and may include panes that are not
+// missions. Callers must match results against known missions (by wrapper PID
+// or stored pane ID) and must not treat the list as missions-only. PIDs come from
 // `rex block call process` (the child PID) only when withPIDs is set, because
 // `rex block ls` carries none.
 func (b *Backend) ListMissionPanes(withPIDs bool) ([]terminal.PaneInfo, error) {
