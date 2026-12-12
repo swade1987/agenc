@@ -132,23 +132,29 @@ func NewServer(agencDirpath string, socketPath string, logger *log.Logger) *Serv
 // newTerminalBackend builds the backend config.yml's terminalBackend names.
 // It is read once, here at server construction, so changing the key takes
 // effect only after `agenc server stop` (the next command restarts the server).
-// tmux is the default; a config that cannot be read or names an unknown
-// backend logs a warning and falls back to tmux rather than leaving the server
-// without one.
+//
+// Only that one key is read (config.ReadTerminalBackend), never the full
+// validated config: a Rex user with an unrelated config mistake must not get
+// a tmux server, whose startup pane reconciliation would clear every Rex pane
+// and orphan the missions. tmux is the default; a missing, unknown or
+// unreadable value logs a warning and falls back to tmux.
 func newTerminalBackend(agencDirpath string, logger *log.Logger) terminal.Backend {
 	poolSessionName := config.GetPoolSessionName(agencDirpath)
-	cfg, _, err := config.ReadAgencConfig(agencDirpath)
+	backend, err := config.ReadTerminalBackend(agencDirpath)
 	if err != nil {
-		logger.Printf("Warning: could not read config to select the terminal backend, using tmux: %v", err)
+		logger.Printf("Warning: could not read terminalBackend from config, using tmux: %v", err)
 		return tmux.NewBackend(poolSessionName, logger)
 	}
-	// ReadAgencConfig has already rejected any value other than tmux or rex,
-	// so an unknown one arrives through the error branch above.
-	if cfg.GetTerminalBackend() == config.TerminalBackendRex {
+	switch backend {
+	case config.TerminalBackendRex:
 		logger.Printf("Terminal backend: rex")
 		return rex.NewBackend(poolSessionName, logger)
+	case "", config.TerminalBackendTmux:
+		return tmux.NewBackend(poolSessionName, logger)
+	default:
+		logger.Printf("Warning: unknown terminalBackend %q, using tmux", backend)
+		return tmux.NewBackend(poolSessionName, logger)
 	}
-	return tmux.NewBackend(poolSessionName, logger)
 }
 
 // getConfig returns the cached AgencConfig. Returns an empty config if the

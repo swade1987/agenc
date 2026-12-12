@@ -19,10 +19,10 @@ var attachNoFocusFlag bool
 
 var missionAttachCmd = &cobra.Command{
 	Use:   attachCmdStr + " [mission-id]",
-	Short: "Attach a mission to the current tmux session",
-	Long: `Attach a mission to the current tmux session.
+	Short: "Attach a mission to your current session",
+	Long: `Attach a mission to your current session (tmux, or Rex when terminalBackend is rex).
 
-Links the mission's tmux window into your session and focuses it.
+Shows the mission's window in your session and focuses it.
 If the mission is already linked, just focuses the window.
 Stopped missions are automatically resumed; archived missions are unarchived first.
 
@@ -35,7 +35,7 @@ With arguments, accepts a mission ID (short 8-char hex or full UUID).`,
 
 func init() {
 	missionCmd.AddCommand(missionAttachCmd)
-	missionAttachCmd.Flags().BoolVar(&attachNoFocusFlag, noFocusFlagName, false, "don't focus the mission's tmux window after attaching")
+	missionAttachCmd.Flags().BoolVar(&attachNoFocusFlag, noFocusFlagName, false, "don't focus the mission's window after attaching")
 }
 
 func runMissionAttach(cmd *cobra.Command, args []string) error {

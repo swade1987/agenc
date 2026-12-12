@@ -206,6 +206,20 @@ agenc config sleep rm 0
 
 When sleep mode is active, `agenc mission new` returns a "Sleep mode active until HH:MM — go to bed!" error. To disable sleep mode entirely, remove all windows.
 
+Terminal Backend
+----------------
+
+`terminalBackend` in `config.yml` chooses the terminal multiplexer that hosts mission windows: `tmux` (the default when unset) or `rex`. The server reads it once, when it starts.
+
+To switch backends, stop or detach running missions first, because their windows live in the old backend and the new one cannot see them. Then change the key and stop the server; the next `agenc` command starts it again with the new backend:
+
+```bash
+agenc config set terminalBackend rex   # or tmux
+agenc server stop
+```
+
+`agenc config get terminalBackend` shows the current value (`unset` means tmux), and `agenc config unset terminalBackend` returns to tmux.
+
 Trusting MCP Servers
 --------------------
 

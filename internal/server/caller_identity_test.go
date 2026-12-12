@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/database"
 	"github.com/odyssey/agenc/internal/terminal"
 )
 
@@ -203,6 +204,11 @@ func TestNewServerSelectsRexBackend(t *testing.T) {
 		{name: "tmux", config: "terminalBackend: tmux\n", want: "tmux"},
 		{name: "rex", config: "terminalBackend: rex\n", want: "rex"},
 		{name: "unknown falls back", config: "terminalBackend: screen\n", want: "tmux"},
+		// An error elsewhere in config.yml must not change the backend: a Rex
+		// user falling back to tmux would have every Rex pane cleared by
+		// startup pane reconciliation.
+		{name: "rex despite an invalid cron", config: "terminalBackend: rex\ncrons:\n  bad:\n    schedule: \"*/15 * * * *\"\n    prompt: hi\n", want: "rex"},
+		{name: "rex despite an invalid repoConfig key", config: "repoConfig:\n  not-canonical: {}\nterminalBackend: rex\n", want: "rex"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -220,5 +226,41 @@ func TestNewServerSelectsRexBackend(t *testing.T) {
 				t.Errorf("expected backend %q, got %q", tt.want, got)
 			}
 		})
+	}
+}
+
+// TestCreateMissionHandlerShowsWindowInCallingPaneSession drives the create
+// handler end to end against the Fake: a request with calling_pane and no
+// tmux_session must show the new mission's window in the session the Fake
+// reports for that pane.
+func TestCreateMissionHandlerShowsWindowInCallingPaneSession(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	callerPane, err := fake.CreatePoolWindow("caller", "sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fake.ShowWindow(callerPane, "cockpit", false); err != nil {
+		t.Fatal(err)
+	}
+
+	body := `{"calling_pane":"` + callerPane + `","no_focus":true}`
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "/missions", strings.NewReader(body))
+	if err := srv.handleCreateMission(rec, req); err != nil {
+		t.Fatalf("create failed: %v", err)
+	}
+
+	missions, err := srv.db.ListMissions(database.ListMissionsParams{IncludeArchived: true})
+	if err != nil || len(missions) != 1 {
+		t.Fatalf("expected one mission, got %d (err %v)", len(missions), err)
+	}
+	m := missions[0]
+	if m.TmuxPane == nil || *m.TmuxPane == "" {
+		t.Fatalf("created mission has no pane; calls: %v", fake.Calls)
+	}
+	if !fake.PaneInSession(*m.TmuxPane, "cockpit") {
+		t.Errorf("expected the new mission's window %s shown in 'cockpit'; calls: %v", *m.TmuxPane, fake.Calls)
 	}
 }

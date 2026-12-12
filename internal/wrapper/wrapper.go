@@ -1072,10 +1072,16 @@ func rotateLogFileIfNeeded(logFilepath string) error {
 // paneIDFromEnv returns the ID of the terminal pane the wrapper runs in, in the
 // form the server stores in missions.tmux_pane: $TMUX_PANE with its "%" prefix
 // stripped, or, outside tmux, $REX_BLOCK exactly as Rex sets it
-// ("block:<uuid>"). Empty when neither is set (a headless mission).
+// ("block:<uuid>"). Empty when neither applies (a headless mission).
+//
+// TMUX_PANE counts only when TMUX is set too. tmux always sets both; Rex strips
+// TMUX, but a TMUX_PANE inherited from the shell Rex was started in can
+// survive, and reporting that stale tmux pane would misfile a Rex mission.
 func paneIDFromEnv() string {
-	if tmuxPane := os.Getenv("TMUX_PANE"); tmuxPane != "" {
-		return strings.TrimPrefix(tmuxPane, "%")
+	if os.Getenv("TMUX") != "" {
+		if tmuxPane := os.Getenv("TMUX_PANE"); tmuxPane != "" {
+			return strings.TrimPrefix(tmuxPane, "%")
+		}
 	}
 	return os.Getenv("REX_BLOCK")
 }

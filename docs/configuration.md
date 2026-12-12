@@ -73,7 +73,8 @@ paletteCommands:
 # sessionTitleMaxWords: 10
 
 # Terminal multiplexer that hosts mission windows: "tmux" (default) or "rex".
-# The server reads it once at start; run `agenc server stop` after changing it.
+# The server reads it once at start. To switch, stop or detach running missions
+# first (their windows live in the old backend), then run `agenc server stop`.
 # terminalBackend: rex
 
 # Tmux window tab coloring — visual feedback for Claude state

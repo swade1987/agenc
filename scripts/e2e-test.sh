@@ -870,7 +870,7 @@ run_test_no_crash "mission reload --async with bad ID does not crash" \
 # message, which misled agents into thinking they weren't in tmux).
 total=$((total + 1))
 printf "  %-50s " "mission detach error message mentions sandbox..."
-detach_output=$(env -u TMUX -u AGENC_CALLING_SESSION_NAME "${agenc_test}" mission detach deadbeef 2>&1 || true)
+detach_output=$(env -u TMUX -u AGENC_CALLING_SESSION_NAME -u REX_BLOCK "${agenc_test}" mission detach deadbeef 2>&1 || true)
 if text_matches "${detach_output}" -E "sandbox"; then
     echo "PASS"
     passed=$((passed + 1))

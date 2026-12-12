@@ -438,6 +438,7 @@ type AgencConfig struct {
 	// TerminalBackend selects the terminal multiplexer that hosts mission
 	// windows: "tmux" (the default when empty) or "rex". The server reads it
 	// once, at start, so a change takes effect only after `agenc server stop`.
+	// The server reads it through ReadTerminalBackend, not ReadAgencConfig.
 	TerminalBackend string `yaml:"terminalBackend,omitempty"`
 }
 
@@ -454,6 +455,31 @@ func (c *AgencConfig) GetTerminalBackend() string {
 		return TerminalBackendTmux
 	}
 	return c.TerminalBackend
+}
+
+// ReadTerminalBackend returns the raw terminalBackend value from config.yml,
+// or "" when the file or the key is absent. It deliberately reads only that
+// key, without ReadAgencConfig's validation, so a mistake elsewhere in the
+// file (a bad cron, a non-canonical repo key) cannot change which backend the
+// server runs. The value itself is returned unvalidated; the caller decides
+// what an unknown one means. Only a file that cannot be read or is not YAML
+// at all is an error.
+func ReadTerminalBackend(agencDirpath string) (string, error) {
+	configFilepath := GetConfigFilepath(agencDirpath)
+	data, err := os.ReadFile(configFilepath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", stacktrace.Propagate(err, "failed to read config file '%s'", configFilepath)
+	}
+	var partial struct {
+		TerminalBackend string `yaml:"terminalBackend"`
+	}
+	if err := yaml.Unmarshal(data, &partial); err != nil {
+		return "", stacktrace.Propagate(err, "failed to parse terminalBackend from '%s'", configFilepath)
+	}
+	return partial.TerminalBackend, nil
 }
 
 // ValidateTerminalBackend returns an error unless v names a supported
