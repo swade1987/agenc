@@ -106,7 +106,7 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	fmt.Printf("%s = %s\n", key, value)
 
 	if key == "terminalBackend" {
-		fmt.Println("The server reads terminalBackend at start. Before switching, stop running missions with 'agenc mission stop' (a detached mission's window still lives in the old backend; stopped missions resume in the new one), then run 'agenc server stop' for it to take effect.")
+		fmt.Println("The server reads terminalBackend at start. Before switching, stop running missions with 'agenc mission stop' (a detached mission's window still lives in the old backend; stopped missions resume in the new one when attached), then run 'agenc server stop' for it to take effect.")
 	}
 
 	if isTmuxKeybindingKey(key) {

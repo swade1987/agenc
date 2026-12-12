@@ -75,7 +75,8 @@ paletteCommands:
 # Terminal multiplexer that hosts mission windows: "tmux" (default) or "rex".
 # The server reads it once at start. To switch, first stop running missions with
 # `agenc mission stop` (a detached mission's window still lives in the old
-# backend; stopped missions resume in the new one), then run `agenc server stop`.
+# backend; stopped missions resume in the new one when attached), then run
+# `agenc server stop`.
 # `rex` needs Rex installed and running.
 # terminalBackend: rex
 
