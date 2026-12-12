@@ -32,6 +32,12 @@ type Server struct {
 	listener      net.Listener
 	db            *database.DB
 
+	// titleLocks holds one *sync.Mutex per mission ID. reconcileTmuxWindowTitle
+	// holds a mission's lock while it composes and applies that mission's
+	// title, so a status change and a summary or /rename reconcile cannot
+	// overwrite each other with stale state. See lockMissionTitle.
+	titleLocks sync.Map
+
 	// terminal performs the mission pane and window operations the server
 	// needs (pool windows, linking, titles, keys, respawn). Production uses the
 	// tmux backend; tests inject a terminal.Fake. keybindings_writer.go still
