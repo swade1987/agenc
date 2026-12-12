@@ -61,7 +61,8 @@ type blockRef struct {
 
 type windowList struct {
 	Windows []struct {
-		Layers []struct {
+		WindowID string `json:"window_id"`
+		Layers   []struct {
 			Blocks []blockRef `json:"blocks"`
 		} `json:"layers"`
 	} `json:"windows"`
@@ -104,6 +105,28 @@ func parseWindowBlockIDs(data []byte) ([]string, error) {
 		}
 	}
 	return ids, nil
+}
+
+// parseWindowBlocks returns the block IDs of the window with the given ID, and
+// whether that window was listed.
+func parseWindowBlocks(data []byte, windowID string) ([]string, bool, error) {
+	var v windowList
+	if err := json.Unmarshal(data, &v); err != nil {
+		return nil, false, stacktrace.Propagate(err, "cannot parse 'rex window ls --json' output")
+	}
+	for _, w := range v.Windows {
+		if w.WindowID != windowID {
+			continue
+		}
+		ids := []string{}
+		for _, l := range w.Layers {
+			for _, blk := range l.Blocks {
+				ids = append(ids, blk.BlockID)
+			}
+		}
+		return ids, true, nil
+	}
+	return nil, false, nil
 }
 
 func parseNewWindowBlockID(data []byte) (string, error) {
@@ -335,4 +358,156 @@ func (b *Backend) LinkedSessions() (map[string][]string, error) {
 		sort.Strings(names)
 	}
 	return result, nil
+}
+
+// inspectBlock returns the block's session ID and window ID.
+func (b *Backend) inspectBlock(paneID string) (blockInspect, error) {
+	out, err := b.rex("block", "inspect", paneID, "--json")
+	if err != nil {
+		return blockInspect{}, stacktrace.Propagate(err, "failed to inspect Rex block '%v'", paneID)
+	}
+	return parseBlockInspect(out)
+}
+
+// windowBlocks returns the block IDs sharing the window of the given block.
+func (b *Backend) windowBlocks(info blockInspect) ([]string, error) {
+	out, err := b.rex("window", "ls", "-s", info.SessionID, "--json")
+	if err != nil {
+		return nil, stacktrace.Propagate(err, "failed to list windows of Rex session '%v'", info.SessionID)
+	}
+	ids, found, err := parseWindowBlocks(out, info.Block.WindowID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, stacktrace.NewError("Rex window '%v' not found in session '%v'", info.Block.WindowID, info.SessionID)
+	}
+	return ids, nil
+}
+
+// ShowWindow moves the block's window into session. When it is already there it
+// is not moved, and is focused only when focus is true.
+func (b *Backend) ShowWindow(paneID, session string, focus bool) error {
+	if b.PaneInSession(paneID, session) {
+		if focus {
+			b.FocusWindow(paneID, session)
+		}
+		return nil
+	}
+	return b.moveWindow(paneID, session, focus)
+}
+
+// HideWindow moves the block's window back to the pool. It does nothing when
+// the block is not in session.
+func (b *Backend) HideWindow(paneID, session string) error {
+	if !b.PaneInSession(paneID, session) {
+		return nil
+	}
+	// Self-heal like tmux: the pool may have been deleted since startup.
+	if err := b.EnsurePool(); err != nil {
+		return err
+	}
+	return b.moveWindow(paneID, b.poolSessionName, false)
+}
+
+func (b *Backend) moveWindow(paneID, toSession string, focus bool) error {
+	info, err := b.inspectBlock(paneID)
+	if err != nil {
+		return err
+	}
+	args := []string{"window", "move", info.Block.WindowID, "-s", info.SessionID, "--to", toSession}
+	if focus {
+		args = append(args, "--focus")
+	}
+	if _, err := b.rex(args...); err != nil {
+		return stacktrace.Propagate(err, "failed to move Rex window '%v' to session '%v'", info.Block.WindowID, toSession)
+	}
+	return nil
+}
+
+// FocusWindow makes the window holding paneID active in session. Best effort.
+func (b *Backend) FocusWindow(paneID, session string) {
+	info, err := b.inspectBlock(paneID)
+	if err != nil {
+		b.logger.Printf("rex: cannot focus window of '%v': %v", paneID, err)
+		return
+	}
+	if _, err := b.rex("window", "focus", "-s", session, info.Block.WindowID); err != nil {
+		b.logger.Printf("rex: cannot focus window '%v' in session '%v': %v", info.Block.WindowID, session, err)
+	}
+}
+
+// SetTitle labels the block's window, but only when the block is the window's
+// sole block; it returns (false, nil) when declined.
+func (b *Backend) SetTitle(paneID, title string) (bool, error) {
+	info, err := b.inspectBlock(paneID)
+	if err != nil {
+		return false, err
+	}
+	ids, err := b.windowBlocks(info)
+	if err != nil {
+		return false, err
+	}
+	if len(ids) != 1 {
+		return false, nil
+	}
+	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, title); err != nil {
+		return false, stacktrace.Propagate(err, "failed to rename Rex window '%v'", info.Block.WindowID)
+	}
+	return true, nil
+}
+
+// KillOtherPanesInWindow closes every other block in keepPaneID's window.
+// Best effort: failures are logged.
+func (b *Backend) KillOtherPanesInWindow(keepPaneID string) {
+	info, err := b.inspectBlock(keepPaneID)
+	if err != nil {
+		b.logger.Printf("rex: cannot clean up side panes of '%v': %v", keepPaneID, err)
+		return
+	}
+	ids, err := b.windowBlocks(info)
+	if err != nil {
+		b.logger.Printf("rex: cannot clean up side panes of '%v': %v", keepPaneID, err)
+		return
+	}
+	for _, id := range ids {
+		if id == keepPaneID {
+			continue
+		}
+		if _, err := b.rex("block", "close", id); err != nil {
+			b.logger.Printf("rex: cannot close side block '%v': %v", id, err)
+		}
+	}
+}
+
+// SendKeys translates tmux key names and sends them in order. Consecutive
+// named keys share one send-key call; literal text goes to send on its own.
+func (b *Backend) SendKeys(paneID string, keys []string) error {
+	var batch []string
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		args := append([]string{"send-key", "-b", paneID}, batch...)
+		batch = nil
+		if _, err := b.rex(args...); err != nil {
+			return stacktrace.Propagate(err, "failed to send keys to Rex block '%v'", paneID)
+		}
+		return nil
+	}
+	for _, key := range keys {
+		name, literal := translateKey(key)
+		if !literal {
+			batch = append(batch, name)
+			continue
+		}
+		if err := flush(); err != nil {
+			return err
+		}
+		// "--" keeps text that begins with a dash from being read as a flag.
+		if _, err := b.rex("send", "-b", paneID, "--", name); err != nil {
+			return stacktrace.Propagate(err, "failed to send text to Rex block '%v'", paneID)
+		}
+	}
+	return flush()
 }

@@ -203,3 +203,180 @@ func TestCreatePoolWindowEnsuresPoolFirst(t *testing.T) {
 		t.Errorf("call order = %v, want [ls new window]", seq)
 	}
 }
+
+const (
+	inspectW1  = "--autostart=false block inspect block:w1 --json"
+	inspectP1  = "--autostart=false block inspect block:p1 --json"
+	lsPoolWork = "--autostart=false ls --json"
+)
+
+func inspectJSON(session, window string) []byte {
+	return []byte(`{"session_id":"` + session + `","block":{"window_id":"` + window + `"}}`)
+}
+
+var poolWorkSessions = []byte(`{"sessions":[{"session_id":"session:p","label":"pool"},{"session_id":"session:w","label":"work"}]}`)
+
+func TestHideWindowNotInSessionIsNoop(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectP1:  inspectJSON("session:p", "window:x"),
+		lsPoolWork: poolWorkSessions,
+	}}
+	if err := newTestBackend(f).HideWindow("block:p1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.calls {
+		if c[1] == "window" || c[1] == "new" {
+			t.Errorf("hide of a pane not in the session must not mutate: %v", c)
+		}
+	}
+}
+
+func TestHideWindowMovesToPoolAfterEnsure(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1:  inspectJSON("session:w", "window:x"),
+		lsPoolWork: poolWorkSessions,
+		"--autostart=false window move window:x -s session:w --to pool": nil,
+	}}
+	if err := newTestBackend(f).HideWindow("block:w1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	last := f.calls[len(f.calls)-1]
+	want := []string{"--autostart=false", "window", "move", "window:x", "-s", "session:w", "--to", "pool"}
+	if !reflect.DeepEqual(last, want) {
+		t.Errorf("last argv = %v, want %v", last, want)
+	}
+}
+
+func TestShowWindowMovesWithFocusFlag(t *testing.T) {
+	for _, focus := range []bool{true, false} {
+		f := &fakeRex{answers: map[string][]byte{
+			inspectP1:  inspectJSON("session:p", "window:x"),
+			lsPoolWork: poolWorkSessions,
+			"--autostart=false window move window:x -s session:p --to work --focus": nil,
+			"--autostart=false window move window:x -s session:p --to work":         nil,
+		}}
+		if err := newTestBackend(f).ShowWindow("block:p1", "work", focus); err != nil {
+			t.Fatal(err)
+		}
+		last := f.calls[len(f.calls)-1]
+		want := []string{"--autostart=false", "window", "move", "window:x", "-s", "session:p", "--to", "work"}
+		if focus {
+			want = append(want, "--focus")
+		}
+		if !reflect.DeepEqual(last, want) {
+			t.Errorf("focus=%v argv = %v, want %v", focus, last, want)
+		}
+	}
+}
+
+func TestShowWindowAlreadyThereOnlyFocuses(t *testing.T) {
+	for _, focus := range []bool{true, false} {
+		f := &fakeRex{answers: map[string][]byte{
+			inspectW1:  inspectJSON("session:w", "window:x"),
+			lsPoolWork: poolWorkSessions,
+			"--autostart=false window focus -s work window:x": nil,
+		}}
+		if err := newTestBackend(f).ShowWindow("block:w1", "work", focus); err != nil {
+			t.Fatal(err)
+		}
+		var moved, focused bool
+		for _, c := range f.calls {
+			if len(c) > 2 && c[1] == "window" && c[2] == "move" {
+				moved = true
+			}
+			if len(c) > 2 && c[1] == "window" && c[2] == "focus" {
+				focused = true
+			}
+		}
+		if moved || focused != focus {
+			t.Errorf("focus=%v moved=%v focused=%v", focus, moved, focused)
+		}
+	}
+}
+
+func TestFocusWindowArgs(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1: inspectJSON("session:w", "window:x"),
+		"--autostart=false window focus -s work window:x": nil,
+	}}
+	newTestBackend(f).FocusWindow("block:w1", "work")
+	last := f.calls[len(f.calls)-1]
+	want := []string{"--autostart=false", "window", "focus", "-s", "work", "window:x"}
+	if !reflect.DeepEqual(last, want) {
+		t.Errorf("argv = %v, want %v", last, want)
+	}
+}
+
+func windowsJSON(blocks ...string) []byte {
+	var bs []string
+	for _, b := range blocks {
+		bs = append(bs, `{"block_id":"`+b+`"}`)
+	}
+	return []byte(`{"windows":[{"window_id":"window:other","layers":[{"blocks":[{"block_id":"block:zzz"}]}]},{"window_id":"window:x","layers":[{"blocks":[` + strings.Join(bs, ",") + `]}]}]}`)
+}
+
+const lsWindowsW = "--autostart=false window ls -s session:w --json"
+
+func TestSetTitleDeclinesWithTwoBlocks(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1:  inspectJSON("session:w", "window:x"),
+		lsWindowsW: windowsJSON("block:w1", "block:side"),
+	}}
+	applied, err := newTestBackend(f).SetTitle("block:w1", "t")
+	if applied || err != nil {
+		t.Fatalf("applied=%v err=%v, want false, nil", applied, err)
+	}
+	for _, c := range f.calls {
+		if len(c) > 2 && c[2] == "rename" {
+			t.Errorf("must not rename: %v", c)
+		}
+	}
+}
+
+func TestSetTitleRenamesSoleBlockWindow(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1:  inspectJSON("session:w", "window:x"),
+		lsWindowsW: windowsJSON("block:w1"),
+		"--autostart=false window rename -s session:w window:x my title": nil,
+	}}
+	applied, err := newTestBackend(f).SetTitle("block:w1", "my title")
+	if !applied || err != nil {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+}
+
+func TestKillOtherPanesInWindow(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1:                                inspectJSON("session:w", "window:x"),
+		lsWindowsW:                               windowsJSON("block:w1", "block:s1", "block:s2"),
+		"--autostart=false block close block:s1": nil,
+		"--autostart=false block close block:s2": nil,
+	}}
+	newTestBackend(f).KillOtherPanesInWindow("block:w1")
+	var closed []string
+	for _, c := range f.calls {
+		if len(c) > 2 && c[1] == "block" && c[2] == "close" {
+			closed = append(closed, c[3])
+		}
+	}
+	if !reflect.DeepEqual(closed, []string{"block:s1", "block:s2"}) {
+		t.Errorf("closed = %v", closed)
+	}
+}
+
+func TestSendKeysBatchesNamedKeysAndSendsLiteralAlone(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		"--autostart=false send-key -b block:w1 ctrl+c ctrl+d": nil,
+		"--autostart=false send -b block:w1 -- ls -la":         nil,
+		"--autostart=false send-key -b block:w1 enter":         nil,
+	}}
+	if err := newTestBackend(f).SendKeys("block:w1", []string{"C-c", "C-d", "ls -la", "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 3 {
+		t.Fatalf("calls = %v", f.calls)
+	}
+	if f.calls[0][1] != "send-key" || f.calls[1][1] != "send" || f.calls[2][1] != "send-key" {
+		t.Errorf("order = %v", f.calls)
+	}
+}
