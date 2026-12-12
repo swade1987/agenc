@@ -330,6 +330,13 @@ func (c *Client) NotifyClaudeIdle(id string) error {
 	return c.Post("/missions/"+id+"/claude-idle", nil, nil)
 }
 
+// NotifyStatusChanged tells the server that the mission's Claude state has
+// changed, so a backend whose titles carry status can refresh them. The body
+// is empty: the server reads the live state from the wrapper. Best-effort.
+func (c *Client) NotifyStatusChanged(id string) error {
+	return c.Post("/missions/"+id+"/status-changed", nil, nil)
+}
+
 // AttachMission ensures the mission's wrapper is running in the pool and links
 // the pool window into the caller's session. Under tmux the caller supplies the
 // session the user is currently attached to — pane-ID-based resolution is not
