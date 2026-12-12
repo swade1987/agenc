@@ -1,0 +1,313 @@
+package wrapper
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// countingNotify is the notify stub the reporter tests hand to
+// newStatusReporter. It counts calls, can be made to block on a gate, and can
+// be made to fail on chosen calls.
+type countingNotify struct {
+	calls atomic.Int32
+
+	// gate, when non-nil, is waited on by every call before it returns.
+	gate chan struct{}
+	// started receives once per call, non-blocking, as the call begins.
+	started chan struct{}
+	// failOn holds the 1-based call numbers that return an error.
+	failOn map[int32]bool
+	// onCall, when non-nil, runs at the start of each call.
+	onCall func(callNumber int32)
+}
+
+func (n *countingNotify) notify() error {
+	callNumber := n.calls.Add(1)
+	if n.onCall != nil {
+		n.onCall(callNumber)
+	}
+	if n.started != nil {
+		select {
+		case n.started <- struct{}{}:
+		default:
+		}
+	}
+	if n.gate != nil {
+		<-n.gate
+	}
+	if n.failOn[callNumber] {
+		return errors.New("injected notify failure")
+	}
+	return nil
+}
+
+// startTestReporter runs a reporter's sender goroutine and registers a cleanup
+// that cancels it and waits for Run to return, so every test proves the sender
+// exits on cancel rather than leaking.
+func startTestReporter(t *testing.T, notify func() error) *statusReporter {
+	t.Helper()
+	reporter := newStatusReporter(notify, slog.Default())
+	ctx, cancel := context.WithCancel(context.Background())
+	runReturned := make(chan struct{})
+	go func() {
+		reporter.Run(ctx)
+		close(runReturned)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-runReturned:
+		case <-time.After(2 * time.Second):
+			t.Error("statusReporter.Run did not return after its context was cancelled")
+		}
+	})
+	return reporter
+}
+
+// waitForCalls polls until notify has been called at least want times.
+func waitForCalls(t *testing.T, n *countingNotify, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for n.calls.Load() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("notify called %d times, want at least %d", n.calls.Load(), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// settle gives the sender goroutine time to make any call it was going to make.
+func settle() { time.Sleep(100 * time.Millisecond) }
+
+// A PostToolUse storm reports "busy" once per tool call. Only the first is a
+// transition, so only the first may reach the server.
+func TestStatusReporterDedupesRepeatedState(t *testing.T) {
+	stub := &countingNotify{}
+	reporter := startTestReporter(t, stub.notify)
+
+	for range 20 {
+		reporter.Report("busy")
+	}
+	waitForCalls(t, stub, 1)
+	settle()
+
+	if got := stub.calls.Load(); got != 1 {
+		t.Errorf("notify called %d times for 20 identical reports, want 1", got)
+	}
+}
+
+// While one send is in flight, later states coalesce to the latest: the server
+// reads live state, so intermediate states are worth nothing once superseded.
+func TestStatusReporterCoalescesToLatest(t *testing.T) {
+	var idleReported atomic.Bool
+	var lastCallSawIdle atomic.Bool
+	stub := &countingNotify{
+		gate:    make(chan struct{}),
+		started: make(chan struct{}, 1),
+		onCall: func(int32) {
+			lastCallSawIdle.Store(idleReported.Load())
+		},
+	}
+	reporter := startTestReporter(t, stub.notify)
+
+	reporter.Report("busy")
+	select {
+	case <-stub.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first notify never started")
+	}
+
+	reporter.Report("needs_attention")
+	reporter.Report("idle")
+	idleReported.Store(true)
+
+	close(stub.gate)
+	waitForCalls(t, stub, 2)
+	settle()
+
+	if got := stub.calls.Load(); got > 2 {
+		t.Errorf("notify called %d times, want at most 2 (the in-flight send plus one coalesced send)", got)
+	}
+	if !lastCallSawIdle.Load() {
+		t.Error("the last notify started before the idle report, so the server may never see idle")
+	}
+}
+
+// A failed send leaves the transition pending; the next heartbeat re-sends it.
+// Once delivered, a heartbeat with nothing pending sends nothing.
+func TestStatusReporterRetriesAfterFailure(t *testing.T) {
+	stub := &countingNotify{failOn: map[int32]bool{1: true}}
+	reporter := startTestReporter(t, stub.notify)
+
+	reporter.Report("busy")
+	waitForCalls(t, stub, 1)
+	settle()
+	if got := stub.calls.Load(); got != 1 {
+		t.Fatalf("notify called %d times before any retry, want 1", got)
+	}
+
+	reporter.RetryIfPending()
+	waitForCalls(t, stub, 2)
+	settle()
+
+	reporter.RetryIfPending()
+	settle()
+	if got := stub.calls.Load(); got != 2 {
+		t.Errorf("notify called %d times after a retry with nothing pending, want 2", got)
+	}
+}
+
+// Report is called with stateMu held, and the server's reconcile reads the
+// wrapper's /status under the same lock, so Report must never wait on notify.
+func TestStatusReporterReportDoesNotBlock(t *testing.T) {
+	stub := &countingNotify{gate: make(chan struct{})}
+	reporter := startTestReporter(t, stub.notify)
+	// Registered after startTestReporter so it runs first (cleanups are LIFO):
+	// the in-flight notify must be released before Run can be waited on.
+	t.Cleanup(func() { close(stub.gate) })
+
+	states := []string{"busy", "needs_attention", "idle", "quota_blocked"}
+	start := time.Now()
+	for i := range 1000 {
+		reporter.Report(states[i%len(states)])
+	}
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Errorf("1000 Report calls took %v with notify blocked, want under 100ms", elapsed)
+	}
+}
+
+// A nil reporter (headless missions, tests that never start one) must be a
+// no-op rather than a panic, because handleClaudeUpdate calls it
+// unconditionally.
+func TestStatusReporterNilIsNoOp(t *testing.T) {
+	var reporter *statusReporter
+	reporter.Report("busy")
+	reporter.RetryIfPending()
+}
+
+// lastReported is the most recent state handed to Report.
+func (r *statusReporter) lastReported() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.latest
+}
+
+// Every arm of handleClaudeUpdate, quota arms included, must leave the
+// reporter holding the state the server's reconcile will read.
+func TestHandleClaudeUpdateReportsEveryTransition(t *testing.T) {
+	t.Setenv("TMUX", "")
+	setup := setupTest(t)
+	t.Cleanup(setup.cleanup)
+
+	w := createTestWrapper(setup.agencDirpath, setup.missionID, "github.com/test/repo")
+	w.statusReporter = newStatusReporter(func() error { return nil }, slog.Default())
+
+	steps := []struct {
+		name  string
+		cmd   Command
+		state string
+	}{
+		{"UserPromptSubmit", Command{Event: "UserPromptSubmit"}, "busy"},
+		{"permission prompt", Command{Event: "Notification", NotificationType: "permission_prompt", PayloadParsed: true}, "needs_attention"},
+		{"PostToolUse", Command{Event: "PostToolUse"}, "busy"},
+		{"Stop", Command{Event: "Stop"}, "idle"},
+		{"next prompt", Command{Event: "UserPromptSubmit"}, "busy"},
+		{"quota StopFailure", Command{Event: "StopFailure", HookError: claudeQuotaErrorKind, PayloadParsed: true}, "quota_blocked"},
+		{"quota resumed", Command{Event: "Notification", NotificationType: claudeQuotaResumedNotificationType, PayloadParsed: true}, "busy"},
+		{"non-quota StopFailure", Command{Event: "StopFailure", HookError: "server_error", PayloadParsed: true}, "idle"},
+	}
+
+	for _, step := range steps {
+		w.handleClaudeUpdate(step.cmd)
+		live := w.getClaudeStateStringUnderLock()
+		if live != step.state {
+			t.Fatalf("%s: precondition: wrapper state = %q, want %q", step.name, live, step.state)
+		}
+		if got := w.statusReporter.lastReported(); got != live {
+			t.Errorf("%s: reporter last state = %q, want %q (getClaudeStateString)", step.name, got, live)
+		}
+	}
+}
+
+// TestWrapperTmuxColourCallsUnchanged pins the tmux tab-colour calls each arm
+// of handleClaudeUpdate makes, as they stood at 6a9a86a, so wiring the status
+// reporter into that function cannot disturb them. No earlier test pinned
+// them. A fake `tmux` on PATH records every argv; display-message answers with
+// a window ID so the set-option calls go ahead.
+func TestWrapperTmuxColourCallsUnchanged(t *testing.T) {
+	setup := setupTest(t)
+	t.Cleanup(setup.cleanup)
+
+	fakeBinDirpath := t.TempDir()
+	tmuxLogFilepath := filepath.Join(fakeBinDirpath, "tmux.log")
+	fakeTmux := fmt.Sprintf(`#!/bin/sh
+echo "$*" >> %q
+if [ "$1" = "display-message" ]; then echo "@7"; fi
+`, tmuxLogFilepath)
+	if err := os.WriteFile(filepath.Join(fakeBinDirpath, "tmux"), []byte(fakeTmux), 0755); err != nil {
+		t.Fatalf("failed to write fake tmux: %v", err)
+	}
+	t.Setenv("PATH", fakeBinDirpath+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TMUX", "/tmp/fake-tmux,1,0")
+	t.Setenv("TMUX_PANE", "%1")
+
+	w := createTestWrapper(setup.agencDirpath, setup.missionID, "github.com/test/repo")
+	w.windowBusyBackgroundColor = "busybg"
+	w.windowBusyForegroundColor = "busyfg"
+	w.windowAttentionBackgroundColor = "attnbg"
+	w.windowAttentionForegroundColor = ""
+
+	const (
+		busy  = "set-option -w -t @7 window-status-style bg=busybg,fg=busyfg"
+		attn  = "set-option -w -t @7 window-status-style bg=attnbg"
+		reset = "set-option -wu -t @7 window-status-style"
+	)
+
+	steps := []struct {
+		name string
+		cmd  Command
+		want []string
+	}{
+		{"UserPromptSubmit paints busy", Command{Event: "UserPromptSubmit"}, []string{busy}},
+		{"permission prompt paints attention", Command{Event: "Notification", NotificationType: "permission_prompt", PayloadParsed: true}, []string{attn}},
+		{"PostToolUse paints busy", Command{Event: "PostToolUse"}, []string{busy}},
+		{"elicitation dialog paints attention", Command{Event: "Notification", NotificationType: "elicitation_dialog", PayloadParsed: true}, []string{attn}},
+		{"PostToolUseFailure paints busy", Command{Event: "PostToolUseFailure"}, []string{busy}},
+		{"Stop resets", Command{Event: "Stop"}, []string{reset}},
+		{"next prompt paints busy", Command{Event: "UserPromptSubmit"}, []string{busy}},
+		{"subagent StopFailure paints nothing", Command{Event: "StopFailure", AgentID: "a1", PayloadParsed: true}, nil},
+		{"quota StopFailure paints nothing", Command{Event: "StopFailure", HookError: claudeQuotaErrorKind, PayloadParsed: true}, nil},
+		{"quota resumed paints busy", Command{Event: "Notification", NotificationType: claudeQuotaResumedNotificationType, PayloadParsed: true}, []string{busy}},
+		{"quota resumed without a block paints nothing", Command{Event: "Notification", NotificationType: claudeQuotaResumedNotificationType, PayloadParsed: true}, nil},
+		{"quota StopFailure again paints nothing", Command{Event: "StopFailure", HookError: claudeQuotaErrorKind, PayloadParsed: true}, nil},
+		{"quota abandoned resets", Command{Event: "Notification", NotificationType: claudeQuotaAbandonedNotificationType, PayloadParsed: true}, []string{reset}},
+		{"next prompt paints busy again", Command{Event: "UserPromptSubmit"}, []string{busy}},
+		{"non-quota StopFailure resets", Command{Event: "StopFailure", HookError: "server_error", PayloadParsed: true}, []string{reset}},
+	}
+
+	for _, step := range steps {
+		_ = os.Remove(tmuxLogFilepath)
+		w.handleClaudeUpdate(step.cmd)
+
+		var got []string
+		if raw, err := os.ReadFile(tmuxLogFilepath); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+				if line == "" || strings.HasPrefix(line, "display-message") {
+					continue
+				}
+				got = append(got, line)
+			}
+		}
+		if strings.Join(got, "\n") != strings.Join(step.want, "\n") {
+			t.Errorf("%s: tmux calls = %q, want %q", step.name, got, step.want)
+		}
+	}
+}
