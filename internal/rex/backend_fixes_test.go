@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 const unlabelledID = "session:01a26bf5-0000-7000-8000-000000000001"
@@ -160,5 +161,38 @@ func TestSetTitleCapsAt128Runes(t *testing.T) {
 	last := setTitleLastArgv(t, strings.Repeat("x", 200), strings.Repeat("x", 128))
 	if got := len([]rune(last[len(last)-1])); got != 128 {
 		t.Fatalf("label has %d runes, want 128", got)
+	}
+}
+
+func TestSetTitleDropsBidiAndLineSeparators(t *testing.T) {
+	for _, r := range []rune{0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069, 0x200E, 0x200F, 0x061C, 0x2028, 0x2029} {
+		if got := sanitizeLabel("a" + string(r) + "b"); got != "ab" {
+			t.Errorf("U+%04X survived: %q", r, got)
+		}
+	}
+}
+
+func TestSanitizeLabelKeepsZWJEmoji(t *testing.T) {
+	const emoji = "👩‍💻"
+	if got := sanitizeLabel(emoji); got != emoji {
+		t.Fatalf("got %q, want %q", got, emoji)
+	}
+}
+
+func TestSanitizeLabelReplacesInvalidUTF8(t *testing.T) {
+	got := sanitizeLabel("a\xffb")
+	if got != "a�b" || !utf8.ValidString(got) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestSetTitleSkipsEmptyLabel(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{}}
+	applied, err := newTestBackend(f).SetTitle("block:w1", "\x1b\n\x07")
+	if applied || err != nil {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("rex was called: %q", f.calls)
 	}
 }
