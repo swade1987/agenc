@@ -3,12 +3,10 @@ Rex capabilities for an AgenC tmux-to-Rex port
 
 Note: the raw probe artefacts this document refers to (the fetched docs and probe logs) were not kept; only the findings below are.
 
-Probed 2026-12-12 on the Mac Studio. Rex server 1.0.1 (commit fd6318a2, built 2026-12-03, API revision 31); Rex.app 1.0.0 (build 2275).
-Method: `rex __internal skill`, `rex <cmd> --help`, `rex api list/describe`, `rex actions`, `rex -C <mac> actions`, the docs at https://www.superlogical.com/rex/docs (fetched as .md into `docs/` beside this file), and live tests against throwaway sessions `agenc-probe-15315-{pool,view,solo}`. All three were killed at the end. The user's `beads-linear-migration` session was not touched.
+Probed 2026-12-12. Rex server 1.0.1 (commit fd6318a2, built 2026-12-03, API revision 31); Rex.app 1.0.0 (build 2275).
+Method: `rex __internal skill`, `rex <cmd> --help`, `rex api list/describe`, `rex actions`, `rex -C <mac> actions`, the docs at https://www.superlogical.com/rex/docs, and live tests against throwaway sessions `agenc-probe-15315-{pool,view,solo}`. All three were killed at the end. No other session was touched.
 
 Legend: **EXERCISED** means I ran it and saw the result. **HELP-TEXT ONLY** means I read it in help or docs and did not exercise it.
-
-Raw artefacts in this directory: `help.txt`, `help2.txt` (CLI help), `api-list.txt`, `client-actions.txt` (Mac app actions), `events-*.jsonl` (event streams captured during the tests), `draft-init.lua` (validated config draft), `docs/*.md`.
 
 
 1. Background pool session and moving windows in and out (link-window / unlink-window)
