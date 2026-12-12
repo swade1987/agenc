@@ -46,6 +46,10 @@ check() {
 check_eq() {
     if [ "${2}" = "${3}" ]; then pass "${1}"; else fail "${1}" "got '${2}', want '${3}'"; fi
 }
+# check_eq_nonempty NAME GOT WANT: like check_eq, but two empty values fail.
+check_eq_nonempty() {
+    if [ -n "${2}" ] && [ "${2}" = "${3}" ]; then pass "${1}"; else fail "${1}" "got '${2}', want '${3}', both non-empty"; fi
+}
 # check_ne NAME GOT NOT-WANT
 check_ne() {
     if [ -n "${2}" ] && [ "${2}" != "${3}" ]; then pass "${1}"; else fail "${1}" "got '${2}', must be non-empty and differ from '${3}'"; fi
@@ -119,6 +123,12 @@ if [ ! -f "_test-env/namespace" ]; then
 fi
 
 ns="$(cat _test-env/namespace)"
+# The labels below name sessions on the user's live Rex server, which this
+# script creates and kills. A malformed hash must stop it before either.
+if ! [[ "${ns}" =~ ^[0-9a-f]{8}$ ]]; then
+    echo "rex-smoke: _test-env/namespace holds '${ns}', not an 8-character hex hash; refusing to touch Rex" >&2
+    exit 2
+fi
 caller_label="agenc-${ns}"
 pool_label="agenc-${ns}-pool"
 work_dirpath="$(mktemp -d "${TMPDIR:-/tmp}/rex-smoke.XXXXXX")"
@@ -157,6 +167,8 @@ done
 # The server reads terminalBackend at start, so stop it before switching.
 "${agenc_test}" server stop >/dev/null 2>&1 || true
 "${agenc_test}" config set terminalBackend rex >/dev/null
+log_filepath="_test-env/server/server.log"
+run_log_start="$(cat "${log_filepath}" 2>/dev/null | wc -l | tr -d ' ')"
 "${agenc_test}" server start >/dev/null
 check_eq "test env uses the rex backend" "$("${agenc_test}" config get terminalBackend)" "rex"
 
@@ -188,16 +200,18 @@ check_ne "the mission is in the database" "${mission_id}" ""
 # 3. Window in the caller session, running the wrapper
 # ---------------------------------------------------------------------------
 echo "--- 3. Window in the caller, running the wrapper ---"
-wait_until 15 test -n "$(mission_pane "${mission_id}")"
+pane_stored() { [ -n "$(mission_pane "${mission_id}")" ]; }
+wait_until 15 pane_stored
 pane="$(mission_pane "${mission_id}")"
 check "stored pane is a Rex block ID" text_has "${pane}" '^block:'
 window_id="$(block_window "${pane}")"
 check_eq "mission block is in the caller session" "$(block_session "${pane}")" "${caller_id}"
 check "caller window label names the mission (${short_id})" text_has "$(window_label "${caller_id}" "${window_id}")" "${short_id}"
-wait_until 15 test -n "$(wrapper_pid "${mission_id}")"
+wpid_written() { [ -n "$(wrapper_pid "${mission_id}")" ]; }
+wait_until 15 wpid_written
 wpid="$(wrapper_pid "${mission_id}")"
 pid="$(block_pid "${pane}")"
-check_eq "block's child PID is the wrapper PID" "${pid}" "${wpid}"
+check_eq_nonempty "block's child PID is the wrapper PID" "${pid}" "${wpid}"
 check_eq "block's child process is agenc" "$(block_proc_name "${pane}")" "agenc"
 check "block's child runs 'mission resume --run-wrapper'" text_has "$(ps -o command= -p "${pid}" 2>/dev/null)" "mission resume --run-wrapper ${mission_id}"
 
@@ -211,7 +225,7 @@ in_caller detach "${agenc_test} mission detach ${short_id}"
 check_eq "mission detach exits 0" "$?" "0"
 check_eq "after detach the block is in the pool" "$(block_session "${pane}")" "${pool_id}"
 check_eq "after detach the block ID is unchanged" "$(mission_pane "${mission_id}")" "${pane}"
-check_eq "after detach the PID is unchanged" "$(block_pid "${pane}")" "${pid}"
+check_eq_nonempty "after detach the PID is unchanged" "$(block_pid "${pane}")" "${pid}"
 check "after detach the window is gone from the caller" not window_in_session "${caller_id}" "${window_id}"
 
 # ---------------------------------------------------------------------------
@@ -221,7 +235,7 @@ echo "--- 5. Attach ---"
 in_caller attach "${agenc_test} mission attach ${short_id}"
 check_eq "mission attach exits 0" "$?" "0"
 check_eq "after attach the block is in the caller" "$(block_session "${pane}")" "${caller_id}"
-check_eq "after attach the PID is unchanged" "$(block_pid "${pane}")" "${pid}"
+check_eq_nonempty "after attach the PID is unchanged" "$(block_pid "${pane}")" "${pid}"
 
 # ---------------------------------------------------------------------------
 # 6. Reload: replacement block, stored pane updated
@@ -242,7 +256,7 @@ wpid_reloaded() { local w; w="$(wrapper_pid "${mission_id}")"; [ -n "${w}" ] && 
 wait_until 30 wpid_reloaded
 new_wpid="$(wrapper_pid "${mission_id}")"
 check_ne "reload started a new wrapper" "${new_wpid}" "${wpid}"
-check_eq "new block's child PID is the new wrapper PID" "$(block_pid "${new_pane}")" "${new_wpid}"
+check_eq_nonempty "new block's child PID is the new wrapper PID" "$(block_pid "${new_pane}")" "${new_wpid}"
 
 # ---------------------------------------------------------------------------
 # 6b. Server restart: pane reconciliation matches the wrapper PID under Rex
@@ -250,13 +264,27 @@ check_eq "new block's child PID is the new wrapper PID" "$(block_pid "${new_pane
 echo "--- 6b. Server restart reconciles the pane ---"
 "${agenc_test}" server stop >/dev/null
 check "server stopped" not server_running
-# Clear the stored pane, so only reconciliation can restore it.
-sqlite3 "${db_filepath}" "UPDATE missions SET tmux_pane = NULL WHERE id = '${mission_id}'"
-check_eq "stored pane cleared while the server is down" "$(mission_pane "${mission_id}")" ""
+# The server log is appended to, so the lines past this count are the
+# restarted server's. A heartbeat also writes the stored pane (the wrapper
+# sends REX_BLOCK every 10 s), so the stored pane alone cannot tell
+# reconciliation happened. The reconcile log line can: only reconcilePaneIDs
+# writes it, after it clears every stored pane and matches wrapper PIDs to
+# blocks, and only a PID match makes N >= 1.
+log_lines_before="$(wc -l < "${log_filepath}" | tr -d ' ')"
+# Control: this run's log before the restart holds the reconcile line from the
+# setup start, made before the mission existed, so it matched 0. That shows
+# the pattern below reads the real line, and that N >= 1 is new.
+pre_restart_log="$(sed -n "$((run_log_start + 1)),${log_lines_before}p" "${log_filepath}")"
+check "pre-restart log has this run's reconcile line with 0 matches" text_has "${pre_restart_log}" 'Pane reconciliation: matched 0 missions to pool panes'
+check "pre-restart log has no reconcile line with a match" not text_has "${pre_restart_log}" 'Pane reconciliation: matched [1-9][0-9]* missions to pool panes'
 # Any server command auto-starts the server.
 "${agenc_test}" mission ls >/dev/null
 check "server auto-started" server_running
-check_eq "reconciliation restored the stored pane to the current block" "$(mission_pane "${mission_id}")" "${new_pane}"
+new_log() { tail -n +"$((log_lines_before + 1))" "${log_filepath}"; }
+reconcile_matched() { text_has "$(new_log)" 'Pane reconciliation: matched [1-9][0-9]* missions to pool panes'; }
+wait_until 20 reconcile_matched
+check "restarted server's reconciliation matched the mission by wrapper PID" reconcile_matched
+check_eq_nonempty "stored pane is the current block after reconciliation" "$(mission_pane "${mission_id}")" "${new_pane}"
 
 # ---------------------------------------------------------------------------
 # 7. Stop: the window goes
