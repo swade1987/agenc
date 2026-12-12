@@ -44,9 +44,9 @@ func runMissionAttach(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	tmuxSession := getCallingSessionName()
-	if tmuxSession == "" {
-		return stacktrace.NewError("mission attach requires tmux; run inside a tmux session")
+	tmuxSession, callingPane := getCallerTarget()
+	if tmuxSession == "" && callingPane == "" {
+		return stacktrace.NewError("mission attach requires tmux or Rex; run inside a tmux session or a Rex block")
 	}
 
 	input := strings.Join(args, " ")
@@ -87,7 +87,7 @@ func runMissionAttach(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("Attaching mission: %s\n", database.ShortID(missionID))
 
-	if err := client.AttachMission(missionID, tmuxSession, attachNoFocusFlag); err != nil {
+	if err := client.AttachMission(missionID, tmuxSession, callingPane, attachNoFocusFlag); err != nil {
 		return stacktrace.Propagate(err, "failed to attach mission")
 	}
 

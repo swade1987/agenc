@@ -50,7 +50,7 @@ type Wrapper struct {
 	client         *server.Client
 	claudeCmd      *exec.Cmd
 	logger         *slog.Logger
-	tmuxPaneID     string // numeric pane ID from $TMUX_PANE (%-prefix stripped); empty for headless
+	tmuxPaneID     string // pane ID from paneIDFromEnv: tmux's numeric ID or a Rex block ID; empty for headless
 
 	// claudeSpawnArgs is the config/per-mission arg list handed to every
 	// Claude spawn, already merged by mission.MergeClaudeArgs
@@ -227,8 +227,9 @@ func (w *Wrapper) setupRun(isResume bool) (*runResources, func(), error) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 
-	// Capture the tmux pane ID (e.g. "%42" -> "42") for heartbeat reporting.
-	w.tmuxPaneID = strings.TrimPrefix(os.Getenv("TMUX_PANE"), "%")
+	// Capture the pane ID (e.g. "%42" -> "42", or a Rex "block:<uuid>") for
+	// heartbeat reporting.
+	w.tmuxPaneID = paneIDFromEnv()
 
 	// Write initial heartbeat and start periodic heartbeat loop
 	if err := w.client.Heartbeat(w.missionID, w.tmuxPaneID, ""); err != nil {
@@ -895,8 +896,8 @@ func (w *Wrapper) RunHeadless(isResume bool, cfg HeadlessConfig) error {
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigCh)
 
-	// Capture the tmux pane ID (will be empty for headless missions).
-	w.tmuxPaneID = strings.TrimPrefix(os.Getenv("TMUX_PANE"), "%")
+	// Capture the pane ID (will be empty for headless missions).
+	w.tmuxPaneID = paneIDFromEnv()
 
 	// Write initial heartbeat and start periodic heartbeat loop
 	if err := w.client.Heartbeat(w.missionID, w.tmuxPaneID, ""); err != nil {
@@ -1066,4 +1067,15 @@ func rotateLogFileIfNeeded(logFilepath string) error {
 	}
 
 	return nil
+}
+
+// paneIDFromEnv returns the ID of the terminal pane the wrapper runs in, in the
+// form the server stores in missions.tmux_pane: $TMUX_PANE with its "%" prefix
+// stripped, or, outside tmux, $REX_BLOCK exactly as Rex sets it
+// ("block:<uuid>"). Empty when neither is set (a headless mission).
+func paneIDFromEnv() string {
+	if tmuxPane := os.Getenv("TMUX_PANE"); tmuxPane != "" {
+		return strings.TrimPrefix(tmuxPane, "%")
+	}
+	return os.Getenv("REX_BLOCK")
 }

@@ -245,9 +245,9 @@ func runMissionNewWithClone() error {
 		return stacktrace.Propagate(err, "failed to get source mission")
 	}
 
-	tmuxSession := ""
+	tmuxSession, callingPane := "", ""
 	if !headlessFlag {
-		tmuxSession = getCallingSessionName()
+		tmuxSession, callingPane = getCallerTarget()
 	}
 
 	fmt.Println("Preparing mission...")
@@ -256,6 +256,7 @@ func runMissionNewWithClone() error {
 		Prompt:      promptFlag,
 		CloneFrom:   sourceMission.ID,
 		TmuxSession: tmuxSession,
+		CallingPane: callingPane,
 		Headless:    headlessFlag,
 		NoFocus:     noFocusFlag,
 
@@ -375,9 +376,9 @@ func createAndLaunchAdjutantMission(initialPrompt string) error {
 		return err
 	}
 
-	tmuxSession := ""
+	tmuxSession, callingPane := "", ""
 	if !headlessFlag {
-		tmuxSession = getCallingSessionName()
+		tmuxSession, callingPane = getCallerTarget()
 	}
 
 	fmt.Println("Preparing mission...")
@@ -385,6 +386,7 @@ func createAndLaunchAdjutantMission(initialPrompt string) error {
 		Adjutant:    true,
 		Prompt:      initialPrompt,
 		TmuxSession: tmuxSession,
+		CallingPane: callingPane,
 		Headless:    headlessFlag,
 		NoFocus:     noFocusFlag,
 
@@ -512,9 +514,9 @@ func createAndLaunchMission(
 		return err
 	}
 
-	tmuxSession := ""
+	tmuxSession, callingPane := "", ""
 	if !headlessFlag {
-		tmuxSession = getCallingSessionName()
+		tmuxSession, callingPane = getCallerTarget()
 	}
 
 	fmt.Println("Preparing mission...")
@@ -522,6 +524,7 @@ func createAndLaunchMission(
 		Repo:           gitRepoName,
 		Prompt:         initialPrompt,
 		TmuxSession:    tmuxSession,
+		CallingPane:    callingPane,
 		Headless:       headlessFlag,
 		Source:         sourceFlag,
 		SourceID:       sourceIDFlag,

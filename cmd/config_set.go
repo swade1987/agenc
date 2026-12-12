@@ -23,6 +23,7 @@ Supported keys:
   claudeCodeOAuthToken                       Claude Code OAuth token (stored in secure token file, not config.yml); prefer 'agenc token set/clear'
   paletteTmuxKeybinding                      Raw bind-key args for the command palette (default: "-T agenc k")
   sessionTitleMaxWords                       Max words in auto-generated session titles (default: 15; range: 3-50)
+  terminalBackend                            Terminal multiplexer for mission windows: "tmux" or "rex" (default: "tmux"); read at server start, so run 'agenc server stop' after changing it
   tmuxWindowTitle.busyBackgroundColor        Background color for window tab when Claude is working (default: "colour018", empty = disable)
   tmuxWindowTitle.busyForegroundColor        Foreground color for window tab when Claude is working (default: "", empty = disable)
   tmuxWindowTitle.attentionBackgroundColor   Background color for window tab when Claude needs attention (default: "colour136", empty = disable)
@@ -104,6 +105,10 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("%s = %s\n", key, value)
 
+	if key == "terminalBackend" {
+		fmt.Println("The server reads terminalBackend at start; run 'agenc server stop' for it to take effect.")
+	}
+
 	if isTmuxKeybindingKey(key) {
 		if err := tmux.RefreshKeybindings(agencDirpath); err != nil {
 			fmt.Printf("Warning: failed to reload tmux keybindings: %v\n", err)
@@ -163,6 +168,12 @@ func setConfigValue(cfg *config.AgencConfig, key, value string) error {
 			return err
 		}
 		cfg.SessionTitleMaxWords = n
+		return nil
+	case "terminalBackend":
+		if err := config.ValidateTerminalBackend(value); err != nil {
+			return err
+		}
+		cfg.TerminalBackend = value
 		return nil
 	case "tmuxWindowTitle.busyBackgroundColor",
 		"tmuxWindowTitle.busyForegroundColor",

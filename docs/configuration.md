@@ -72,6 +72,10 @@ paletteCommands:
 # Lower bound stays at 3; this configures only the upper bound.
 # sessionTitleMaxWords: 10
 
+# Terminal multiplexer that hosts mission windows: "tmux" (default) or "rex".
+# The server reads it once at start; run `agenc server stop` after changing it.
+# terminalBackend: rex
+
 # Tmux window tab coloring — visual feedback for Claude state
 # tmuxWindowTitle:
 #   busyBackgroundColor: "colour018"        # background when Claude is working (default: colour018; empty = disable)

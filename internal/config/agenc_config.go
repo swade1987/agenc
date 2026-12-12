@@ -435,6 +435,39 @@ type AgencConfig struct {
 	// permitted (literal reading — set explicitly via hand-edit; CLI `config set`
 	// rejects zero to prevent accidental full lockout).
 	AttachedMissionLimit *int `yaml:"attachedMissionLimit,omitempty"`
+	// TerminalBackend selects the terminal multiplexer that hosts mission
+	// windows: "tmux" (the default when empty) or "rex". The server reads it
+	// once, at start, so a change takes effect only after `agenc server stop`.
+	TerminalBackend string `yaml:"terminalBackend,omitempty"`
+}
+
+// Values accepted for terminalBackend.
+const (
+	TerminalBackendTmux = "tmux"
+	TerminalBackendRex  = "rex"
+)
+
+// GetTerminalBackend returns the configured terminal backend, defaulting to
+// tmux when the key is unset.
+func (c *AgencConfig) GetTerminalBackend() string {
+	if c.TerminalBackend == "" {
+		return TerminalBackendTmux
+	}
+	return c.TerminalBackend
+}
+
+// ValidateTerminalBackend returns an error unless v names a supported
+// terminal backend. Empty is rejected here because `config set` must name a
+// backend; the file-load path treats an empty value as "unset".
+func ValidateTerminalBackend(v string) error {
+	switch v {
+	case TerminalBackendTmux, TerminalBackendRex:
+		return nil
+	}
+	return stacktrace.NewError(
+		"terminalBackend must be %q or %q, got %q",
+		TerminalBackendTmux, TerminalBackendRex, v,
+	)
 }
 
 // GetPaletteTmuxKeybinding returns the tmux key for the command palette,
@@ -1211,6 +1244,12 @@ func ValidateAndPopulateDefaults(cfg *AgencConfig) error {
 	// validates the user's input directly and rejects 0 there.
 	if cfg.SessionTitleMaxWords != 0 {
 		if err := ValidateSessionTitleMaxWords(cfg.SessionTitleMaxWords); err != nil {
+			return err
+		}
+	}
+
+	if cfg.TerminalBackend != "" {
+		if err := ValidateTerminalBackend(cfg.TerminalBackend); err != nil {
 			return err
 		}
 	}
