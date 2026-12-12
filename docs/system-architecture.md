@@ -405,6 +405,7 @@ Directory Structure
 │   ├── claudeconfig/             # Claude configuration building
 │   ├── server/                   # HTTP API server (unix socket)
 │   ├── tmux/                     # Tmux keybindings generation
+│   ├── terminal/                 # Terminal backend interface and in-memory fake
 │   ├── wrapper/                  # Claude child process management
 │   ├── history/                  # Prompt extraction from history.jsonl
 │   ├── session/                  # Session name resolution and transcript access
@@ -566,6 +567,13 @@ Tmux keybindings generation, version detection, and the tmux-server-ownership gu
 - `keybindings.go` — `GenerateKeybindingsContent`, `WriteKeybindingsFile`, `SourceKeybindings`, `BuildKeybindingsFromCommands`, `RefreshKeybindings`. Commands are self-contained strings that include their own tmux primitives (e.g. `tmux display-popup ...`, `tmux split-window ...`) when needed. Both keybinding generation and the palette dispatch commands via `tmux run-shell`. Mission-scoped commands (those containing `$AGENC_CALLING_MISSION_UUID`) get a UUID-resolution preamble in keybindings; the palette instead prepends `export` statements. The palette popup needs tmux 3.2. Commands containing `display-popup` need tmux 3.3, because both the keybindings and the palette inject `display-popup -e`, which tmux added in 3.3; `IsPopupEnvFlagUsable` is the one gate. On an older tmux their keybindings, and their palette entries when selected, show a "needs tmux 3.3" status-line message instead. An unknown tmux version (a failed `tmux -V`) counts as new enough, so it never produces a false "upgrade tmux". The hardcoded key table entry (`prefix + a`) and palette popup remain fixed; all other keybindings are driven by the resolved palette commands.
 - `version.go` — `ParseVersion` (parses `tmux -V` output), `DetectVersion` (runs `tmux -V` and parses the result). Used by keybindings generation, the server, and the CLI to detect the installed tmux version.
 - `server_ownership.go` — `IsServerRunning`, `NewSessionCommand`, `NoServerErrorMessage`. The only place a server-creating tmux command is built; see "AgenC never creates the tmux server" above.
+
+### `internal/terminal/`
+
+The seam between the server and whatever terminal hosts the mission panes. `Backend` names every terminal operation the server performs, so a backend other than tmux can be added without touching server code. Nothing in the server calls it yet; the tmux implementation and the server's migration onto it follow in later changes.
+
+- `terminal.go` — `Backend` (the interface) and `PaneInfo` (a pool pane and the PID of its root process). Pane IDs are opaque strings in stored form: tmux stores `42`, not `%42`.
+- `fake.go` — `Fake`, an in-memory `Backend` for tests. It lives in a non-test file so other packages' tests can import it, which makes `make check`'s deadcode analysis list it as unreachable; that is informational. It records every call, returns errors injected by method name, and models sessions, windows and panes so show/hide and pool queries behave like the real thing.
 
 ### `internal/wrapper/`
 
