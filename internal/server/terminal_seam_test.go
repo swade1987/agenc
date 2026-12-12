@@ -112,16 +112,25 @@ func TestReattachLinkedMissionFocusesWithoutRelinking(t *testing.T) {
 func TestLinkedPaneIDsDegradesToEmptyOnError(t *testing.T) {
 	srv := newIdleTimeoutTestServer(t)
 	fake := terminal.NewFake()
-	fake.Err["LinkedSessions"] = errors.New("no server")
 	srv.terminal = fake
 
 	mission, err := srv.db.CreateMission("", nil)
 	if err != nil {
 		t.Fatalf("failed to create mission: %v", err)
 	}
-	if err := srv.db.SetTmuxPane(mission.ID, "7"); err != nil {
+	// The mission is genuinely attached to a non-pool session, so without the
+	// injected error it would be counted; the assertions below can fail.
+	paneID, err := fake.CreatePoolWindow(mission.ShortID, "cmd")
+	if err != nil {
+		t.Fatalf("failed to create pool window: %v", err)
+	}
+	if err := fake.ShowWindow(paneID, "work", false); err != nil {
+		t.Fatalf("failed to link window: %v", err)
+	}
+	if err := srv.db.SetTmuxPane(mission.ID, paneID); err != nil {
 		t.Fatalf("failed to set tmux pane: %v", err)
 	}
+	fake.Err["LinkedSessions"] = errors.New("no server")
 
 	if linked := srv.linkedPaneIDs(); len(linked) != 0 {
 		t.Errorf("expected empty linked set on error, got %v", linked)
@@ -171,9 +180,13 @@ func findTmuxExecCalls(fset *token.FileSet, file *ast.File) []string {
 	return hits
 }
 
-// TestNoTmuxExecInServerPackage guards the seam: every terminal operation the
-// server performs goes through s.terminal, so no non-test file in this package
-// may run tmux directly.
+// TestNoTmuxExecInServerPackage guards the seam: mission pane and window
+// operations go through s.terminal, so no non-test file in this package may run
+// tmux directly.
+//
+// Blind spot: it catches only a literal exec.Command or exec.CommandContext
+// call whose command is the string "tmux" inside internal/server. tmux reached
+// through a helper package or through a variable passes it.
 func TestNoTmuxExecInServerPackage(t *testing.T) {
 	// Positive control: the scanner must catch a direct tmux exec, or an empty
 	// result below proves nothing.
@@ -211,5 +224,76 @@ func TestNoTmuxExecInServerPackage(t *testing.T) {
 	}
 	for _, v := range violations {
 		t.Errorf("direct tmux exec in internal/server (route it through s.terminal): %s", v)
+	}
+}
+
+// TestSendKeysUsesPaneExistsNotPoolMembership checks that send-keys asks the
+// backend whether the pane exists rather than whether it sits in the pool
+// session: a backend that moves attached windows out of the pool would
+// otherwise report every attached mission as stale.
+func TestSendKeysUsesPaneExistsNotPoolMembership(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+
+	mission, err := srv.db.CreateMission("", nil)
+	if err != nil {
+		t.Fatalf("failed to create mission: %v", err)
+	}
+	paneID, err := fake.CreatePoolWindow(mission.ShortID, "cmd")
+	if err != nil {
+		t.Fatalf("failed to create pool window: %v", err)
+	}
+	if err := srv.db.SetTmuxPane(mission.ID, paneID); err != nil {
+		t.Fatalf("failed to set tmux pane: %v", err)
+	}
+
+	req := httptest.NewRequest("POST", "/missions/"+mission.ID+"/send-keys", strings.NewReader(`{"keys":["Enter"]}`))
+	req.SetPathValue("id", mission.ID)
+	if err := srv.handleSendKeys(httptest.NewRecorder(), req); err != nil {
+		t.Fatalf("send-keys failed on a live pane: %v", err)
+	}
+	if got := fake.Keys[paneID]; len(got) != 1 || got[0] != "Enter" {
+		t.Errorf("expected Enter sent to pane %s, got %v", paneID, got)
+	}
+}
+
+// TestReloadErrorLeavesPaneIDUnchanged checks that when stopping the wrapper
+// fails during reload, the error is returned wrapped and the stored pane ID
+// is not touched.
+func TestReloadErrorLeavesPaneIDUnchanged(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	fake.RespawnNewID = "block:new"
+	srv.terminal = fake
+
+	mission, err := srv.db.CreateMission("", nil)
+	if err != nil {
+		t.Fatalf("failed to create mission: %v", err)
+	}
+	if err := srv.db.SetTmuxPane(mission.ID, "42"); err != nil {
+		t.Fatalf("failed to set tmux pane: %v", err)
+	}
+	// A PID file that does not parse makes stopWrapper fail.
+	if err := os.MkdirAll(config.GetMissionDirpath(srv.agencDirpath, mission.ID), 0o755); err != nil {
+		t.Fatalf("failed to create mission dir: %v", err)
+	}
+	if err := os.WriteFile(config.GetMissionPIDFilepath(srv.agencDirpath, mission.ID), []byte("not-a-pid"), 0o644); err != nil {
+		t.Fatalf("failed to write pid file: %v", err)
+	}
+
+	err = srv.reloadMissionInPlace(mission, "42", "")
+	if err == nil || !strings.Contains(err.Error(), "failed to stop wrapper") {
+		t.Fatalf("expected a 'failed to stop wrapper' error, got %v", err)
+	}
+	if fake.Respawned["42"] != 0 {
+		t.Errorf("pane respawned despite stop failure")
+	}
+	after, err := srv.db.GetMission(mission.ID)
+	if err != nil || after == nil {
+		t.Fatalf("failed to re-read mission: %v", err)
+	}
+	if after.TmuxPane == nil || *after.TmuxPane != "42" {
+		t.Errorf("stored pane ID changed to %v, want 42", after.TmuxPane)
 	}
 }

@@ -31,9 +31,10 @@ type Server struct {
 	listener      net.Listener
 	db            *database.DB
 
-	// terminal performs every terminal operation the server needs (pool
-	// windows, linking, titles, keys, respawn). Production uses the tmux
-	// backend; tests inject a terminal.Fake.
+	// terminal performs the mission pane and window operations the server
+	// needs (pool windows, linking, titles, keys, respawn). Production uses the
+	// tmux backend; tests inject a terminal.Fake. keybindings_writer.go still
+	// calls the tmux package directly (M4).
 	terminal terminal.Backend
 
 	// Background loop state

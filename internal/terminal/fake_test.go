@@ -47,9 +47,9 @@ func TestFakeLinkedSessionsExcludesPool(t *testing.T) {
 	if _, ok := got[id]; ok {
 		t.Fatalf("pool-only pane %q present in LinkedSessions: %v", id, got)
 	}
-	panes, _ := f.ListPoolPanes()
+	panes, _ := f.ListMissionPanes()
 	if len(panes) != 1 || panes[0].PaneID != id {
-		t.Fatalf("ListPoolPanes = %v, want one pane %q", panes, id)
+		t.Fatalf("ListMissionPanes = %v, want one pane %q", panes, id)
 	}
 }
 
@@ -60,8 +60,8 @@ func TestFakeDestroyWindowRemovesPaneEverywhere(t *testing.T) {
 	if err := f.DestroyWindow(id); err != nil {
 		t.Fatalf("DestroyWindow: %v", err)
 	}
-	if panes, _ := f.ListPoolPanes(); len(panes) != 0 {
-		t.Errorf("ListPoolPanes after destroy = %v, want empty", panes)
+	if panes, _ := f.ListMissionPanes(); len(panes) != 0 {
+		t.Errorf("ListMissionPanes after destroy = %v, want empty", panes)
 	}
 	if got, _ := f.LinkedSessions(); len(got) != 0 {
 		t.Errorf("LinkedSessions after destroy = %v, want empty", got)
@@ -119,5 +119,53 @@ func TestFakeSetTitle(t *testing.T) {
 	f.NotSolePane[id] = true
 	if applied, _ := f.SetTitle(id, "u"); applied || f.Titles[id] != "t" {
 		t.Errorf("SetTitle on a non-sole pane applied=%v title=%q, want false and unchanged", applied, f.Titles[id])
+	}
+}
+
+func TestFakePaneExistsAnywhere(t *testing.T) {
+	f := NewFake()
+	id, _ := f.CreatePoolWindow("abc", "cmd")
+	if !f.PaneExists(id) {
+		t.Errorf("PaneExists(%q) = false for a live pane", id)
+	}
+	if f.PaneExists("nope") {
+		t.Errorf("PaneExists(unknown) = true")
+	}
+	if err := f.DestroyWindow(id); err != nil {
+		t.Fatalf("DestroyWindow: %v", err)
+	}
+	if f.PaneExists(id) {
+		t.Errorf("PaneExists after destroy = true")
+	}
+	id2, _ := f.CreatePoolWindow("def", "cmd")
+	f.Err["PaneExists"] = errors.New("boom")
+	if f.PaneExists(id2) {
+		t.Errorf("PaneExists with injected error = true, want false")
+	}
+}
+
+func TestFakeRespawnNewIDMovesMembership(t *testing.T) {
+	f := NewFake()
+	old, _ := f.CreatePoolWindow("abc", "cmd")
+	if err := f.ShowWindow(old, "work", false); err != nil {
+		t.Fatalf("ShowWindow: %v", err)
+	}
+	f.RespawnNewID = "new"
+	got, err := f.RespawnPane(old, "cmd", nil)
+	if err != nil || got != "new" {
+		t.Fatalf("RespawnPane = %q, %v; want new", got, err)
+	}
+	if f.PaneExists(old) {
+		t.Errorf("old pane still exists after respawn to a new ID")
+	}
+	if !f.PaneExists("new") || !f.PaneInSession("new", "work") {
+		t.Errorf("new pane did not inherit pool and session membership")
+	}
+	if err := f.ShowWindow("new", "other", false); err != nil {
+		t.Errorf("ShowWindow on new ID: %v", err)
+	}
+	panes, _ := f.ListMissionPanes()
+	if len(panes) != 1 || panes[0].PaneID != "new" {
+		t.Errorf("ListMissionPanes = %v, want only new", panes)
 	}
 }

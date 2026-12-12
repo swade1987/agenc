@@ -63,7 +63,7 @@ func (s *Server) runFileWatcherCycle() {
 func (s *Server) watchRunningMissionFiles() {
 	// A failed query means the pool doesn't exist or tmux is not running:
 	// there are no running missions to watch this cycle.
-	poolPanes, _ := s.terminal.ListPoolPanes()
+	poolPanes, _ := s.terminal.ListMissionPanes()
 
 	for _, pane := range poolPanes {
 		paneID := pane.PaneID

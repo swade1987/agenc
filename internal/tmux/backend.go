@@ -213,10 +213,18 @@ func (b *Backend) PaneInSession(paneID, session string) bool {
 	return false
 }
 
-// ListPoolPanes queries tmux for all panes in the pool session and returns
+// PaneExists reports whether the pane is alive. Under tmux a linked window stays
+// in the pool session, so asking the pool is correct. Returns false on any
+// failure.
+func (b *Backend) PaneExists(paneID string) bool {
+	return b.PaneInSession(paneID, b.poolSessionName)
+}
+
+// ListMissionPanes queries tmux for all panes in the pool session (every pane
+// created by CreatePoolWindow that is still alive, wherever it is shown) and returns
 // their pane IDs (without "%" prefix) and process PIDs. Panes whose PID does
 // not parse are dropped.
-func (b *Backend) ListPoolPanes() ([]terminal.PaneInfo, error) {
+func (b *Backend) ListMissionPanes() ([]terminal.PaneInfo, error) {
 	output, err := b.run("list-panes", "-s", "-t", "="+b.poolSessionName, "-F", "#{pane_id} #{pane_pid}")
 	if err != nil {
 		return nil, fmt.Errorf("tmux list-panes failed: %w", err)

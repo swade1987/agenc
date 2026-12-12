@@ -512,7 +512,7 @@ Claude configuration building.
 
 HTTP API server that listens on a unix socket. Serves mission lifecycle endpoints and runs background maintenance loops.
 
-- `server.go` — `Server` struct (its `terminal` field is the `terminal.Backend` every terminal operation goes through; `NewServer` sets the tmux backend), `NewServer`, `Run` (starts HTTP listener, background loops, graceful shutdown on context cancellation), `registerRoutes`, `handleHealth`
+- `server.go` — `Server` struct (its `terminal` field is the `terminal.Backend` that mission pane and window operations go through; `NewServer` sets the tmux backend), `NewServer`, `Run` (starts HTTP listener, background loops, graceful shutdown on context cancellation), `registerRoutes`, `handleHealth`
 - `process.go` — server lifecycle: `ForkServer` (re-executes binary as detached process via setsid), `ReadPID`, `IsRunning`, `IsProcessRunning`, `StopServer` (SIGTERM then SIGKILL), `IsServerProcess` (env var check)
 - `client.go` — `Client` struct with `Get`, `Post`, `Delete`, `Patch` methods for CLI-to-server and wrapper-to-server communication over the unix socket. High-level API: `ListMissions`, `GetMission`, `CreateMission`, `UpdateMission`, `StopMission`, `DeleteMission`, `ArchiveMission`, `UnarchiveMission`, `Heartbeat`, `RecordPrompt`, `ReloadMission`, `ListRepos`, `AddRepo`, `RemoveRepo`, `ListCrons`, `CreateCron`, `UpdateCron`, `DeleteCron`
 - `missions.go` — mission CRUD endpoints, wrapper process management (stop/reload/delete), in-place reload (`reloadMissionInPlace`: `RespawnPane` stops the old wrapper and restarts the pane, and a changed pane ID is persisted), transient field enrichment (queries each running wrapper's `GET /status` endpoint for `ClaudeState`, checks `.adjutant` marker for `IsAdjutant`)
@@ -572,7 +572,7 @@ Tmux keybindings generation, version detection, the tmux-server-ownership guard,
 
 ### `internal/terminal/`
 
-The seam between the server and whatever terminal hosts the mission panes. `Backend` names every terminal operation the server performs, so a backend other than tmux can be added without touching server code. The server holds one in its `terminal` field and routes every terminal operation through it.
+The seam between the server and whatever terminal hosts the mission panes. `Backend` names the mission pane and window operations the server performs, so a backend other than tmux can be added without touching that server code. The server holds one in its `terminal` field and routes those operations through it. `internal/server/keybindings_writer.go` (`tmux.DetectVersion`, `tmux.SourceKeybindings`) still calls the tmux package directly; it moves behind the backend with keybindings in M4.
 
 - `terminal.go` — `Backend` (the interface) and `PaneInfo` (a pool pane and the PID of its root process). Pane IDs are opaque strings in stored form: tmux stores `42`, not `%42`.
 - `fake.go` — `Fake`, an in-memory `Backend` for tests. It lives in a non-test file so other packages' tests can import it, which makes `make check`'s deadcode analysis list it as unreachable; that is informational. It records every call, returns errors injected by method name, and models sessions, windows and panes so show/hide and pool queries behave like the real thing.

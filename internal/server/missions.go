@@ -1317,7 +1317,7 @@ func (s *Server) handleSendKeys(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	paneID := *missionRecord.TmuxPane
-	if !s.terminal.PaneInSession(paneID, s.getPoolSessionName()) {
+	if !s.terminal.PaneExists(paneID) {
 		return newHTTPErrorf(http.StatusInternalServerError,
 			"mission %s has a stale pane reference — try: agenc mission reload %s",
 			shortID, shortID)
@@ -1345,7 +1345,7 @@ func (s *Server) ensureWrapperInPool(missionRecord *database.Mission) error {
 		if missionRecord.TmuxPane != nil {
 			paneID = *missionRecord.TmuxPane
 		}
-		if paneID != "" && s.terminal.PaneInSession(paneID, s.getPoolSessionName()) {
+		if paneID != "" && s.terminal.PaneExists(paneID) {
 			return nil
 		}
 		// Wrapper running but no pool window (orphan from before pool existed).

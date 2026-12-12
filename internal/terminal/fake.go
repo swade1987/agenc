@@ -91,8 +91,15 @@ func (f *Fake) PaneInSession(paneID, session string) bool {
 	return f.sessions[session][paneID]
 }
 
-func (f *Fake) ListPoolPanes() ([]PaneInfo, error) {
-	if err := f.call("ListPoolPanes"); err != nil {
+func (f *Fake) PaneExists(paneID string) bool {
+	if err := f.call("PaneExists"); err != nil {
+		return false
+	}
+	return f.pool[paneID]
+}
+
+func (f *Fake) ListMissionPanes() ([]PaneInfo, error) {
+	if err := f.call("ListMissionPanes"); err != nil {
 		return nil, err
 	}
 	var panes []PaneInfo
@@ -173,8 +180,19 @@ func (f *Fake) RespawnPane(paneID, command string, beforeRespawn func() error) (
 		}
 	}
 	f.Respawned[paneID]++
-	if f.RespawnNewID != "" {
-		return f.RespawnNewID, nil
+	if f.RespawnNewID == "" || f.RespawnNewID == paneID {
+		return paneID, nil
 	}
-	return paneID, nil
+	newID := f.RespawnNewID
+	if f.pool[paneID] {
+		delete(f.pool, paneID)
+		f.pool[newID] = true
+	}
+	for _, panes := range f.sessions {
+		if panes[paneID] {
+			delete(panes, paneID)
+			panes[newID] = true
+		}
+	}
+	return newID, nil
 }

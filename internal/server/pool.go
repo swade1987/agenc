@@ -1,15 +1,8 @@
 package server
 
 import (
-	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
 )
-
-// getPoolSessionName returns the pool tmux session name for this server's
-// agenc installation, derived from agencDirpath for namespace isolation.
-func (s *Server) getPoolSessionName() string {
-	return config.GetPoolSessionName(s.agencDirpath)
-}
 
 // resolveUnlinkTargets returns the tmux sessions a mission's window should be
 // unlinked from on detach, given every non-pool session the window is currently
