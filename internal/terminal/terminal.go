@@ -23,7 +23,8 @@ type Backend interface {
 	PaneInSession(paneID, session string) bool // false on any failure
 	ListPoolPanes() ([]PaneInfo, error)
 	LinkedSessions() (map[string][]string, error)            // paneID -> sorted non-pool sessions showing it
-	ShowWindow(paneID, session string, focus bool) error     // tmux: link-window (+ select-window when focus)
+	ShowWindow(paneID, session string, focus bool) error     // tmux: link-window (+ FocusWindow when focus)
+	FocusWindow(paneID, session string)                      // best-effort: switch session to the window holding paneID
 	HideWindow(paneID, session string) error                 // tmux: unlink-window
 	SetTitle(paneID, title string) (applied bool, err error) // applied=false when pane is not sole pane
 	SendKeys(paneID string, keys []string) error             // tmux key names

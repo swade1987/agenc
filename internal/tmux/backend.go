@@ -315,16 +315,16 @@ func (b *Backend) ShowWindow(paneID, session string, focus bool) error {
 		return stacktrace.NewError("failed to link window by pane: %v (output: %s)", err, string(output))
 	}
 	if focus {
-		b.focusPaneInSession(paneID, session)
+		b.FocusWindow(paneID, session)
 	}
 	return nil
 }
 
-// focusPaneInSession switches focus to the window containing the given pane in
-// the specified tmux session. Best-effort: errors are silently ignored.
+// FocusWindow switches focus to the window containing the given pane in the
+// specified tmux session. Best-effort: errors are silently ignored.
 // Uses the pane ID to find the window index in the target session, which is
 // reliable even after title reconciliation renames the window.
-func (b *Backend) focusPaneInSession(paneID, session string) {
+func (b *Backend) FocusWindow(paneID, session string) {
 	output, err := b.run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_id} #{window_index}")
 	if err != nil {
 		return

@@ -134,6 +134,8 @@ func (f *Fake) ShowWindow(paneID, session string, focus bool) error {
 	return nil
 }
 
+func (f *Fake) FocusWindow(paneID, session string) { _ = f.call("FocusWindow") }
+
 func (f *Fake) HideWindow(paneID, session string) error {
 	if err := f.call("HideWindow"); err != nil {
 		return err
