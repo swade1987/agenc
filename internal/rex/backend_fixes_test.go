@@ -123,3 +123,42 @@ func TestSetTitleArgvEndsOptions(t *testing.T) {
 		t.Fatalf("argv = %q, want %q", last, want)
 	}
 }
+
+func TestRexTitleCarriesStatusIsTrue(t *testing.T) {
+	if !newTestBackend(&fakeRex{}).TitleCarriesStatus() {
+		t.Fatal("Rex tab names carry the status emoji")
+	}
+}
+
+// setTitleLastArgv calls SetTitle and returns the last rex argv. wantLabel is
+// the label the rename must carry; the fake rejects any other argv.
+func setTitleLastArgv(t *testing.T, title, wantLabel string) []string {
+	t.Helper()
+	f := &fakeRex{answers: map[string][]byte{
+		inspectW1:  inspectJSON("session:w", "window:x"),
+		lsWindowsW: windowsJSON("block:w1"),
+		"--autostart=false window rename -s session:w window:x -- " + wantLabel: nil,
+	}}
+	applied, err := newTestBackend(f).SetTitle("block:w1", title)
+	if !applied || err != nil {
+		t.Fatalf("applied=%v err=%v", applied, err)
+	}
+	return f.calls[len(f.calls)-1]
+}
+
+func TestSetTitleStripsControlCharacters(t *testing.T) {
+	last := setTitleLastArgv(t, "a\x1b[31mb\nc\x07", "a[31mbc")
+	if got := last[len(last)-1]; got != "a[31mbc" {
+		t.Fatalf("label = %q, want %q", got, "a[31mbc")
+	}
+	if last[len(last)-2] != "--" {
+		t.Fatalf("-- must precede the label, argv = %q", last)
+	}
+}
+
+func TestSetTitleCapsAt128Runes(t *testing.T) {
+	last := setTitleLastArgv(t, strings.Repeat("x", 200), strings.Repeat("x", 128))
+	if got := len([]rune(last[len(last)-1])); got != 128 {
+		t.Fatalf("label has %d runes, want 128", got)
+	}
+}

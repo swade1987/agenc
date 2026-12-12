@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/mieubrisse/stacktrace"
 
@@ -473,6 +474,29 @@ func (b *Backend) FocusWindow(paneID, session string) {
 	}
 }
 
+// maxLabelRunes is Rex's window label limit.
+const maxLabelRunes = 128
+
+// TitleCarriesStatus is true: Rex has no status bar, so the tab name is the
+// only place a status emoji can show.
+func (b *Backend) TitleCarriesStatus() bool { return true }
+
+// sanitizeLabel drops control characters (a title may embed escapes or
+// newlines) and caps the result at Rex's label limit.
+func sanitizeLabel(title string) string {
+	out := make([]rune, 0, len(title))
+	for _, r := range title {
+		if unicode.IsControl(r) {
+			continue
+		}
+		out = append(out, r)
+		if len(out) == maxLabelRunes {
+			break
+		}
+	}
+	return string(out)
+}
+
 // SetTitle labels the block's window, but only when the block is the window's
 // sole block; it returns (false, nil) when declined.
 func (b *Backend) SetTitle(paneID, title string) (bool, error) {
@@ -487,7 +511,7 @@ func (b *Backend) SetTitle(paneID, title string) (bool, error) {
 	if len(ids) != 1 {
 		return false, nil
 	}
-	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, "--", title); err != nil {
+	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, "--", sanitizeLabel(title)); err != nil {
 		return false, stacktrace.Propagate(err, "failed to rename Rex window '%v'", info.Block.WindowID)
 	}
 	return true, nil
