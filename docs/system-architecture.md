@@ -406,6 +406,7 @@ Directory Structure
 │   ├── server/                   # HTTP API server (unix socket)
 │   ├── tmux/                     # Tmux keybindings generation
 │   ├── terminal/                 # Terminal backend interface and in-memory fake
+│   ├── rex/                      # Rex terminal backend (captured server output fixtures so far)
 │   ├── wrapper/                  # Claude child process management
 │   ├── history/                  # Prompt extraction from history.jsonl
 │   ├── session/                  # Session name resolution and transcript access
