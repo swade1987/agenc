@@ -49,20 +49,23 @@ func newStatusReporter(notify func() error, logger *slog.Logger) *statusReporter
 	}
 }
 
-// Report records state as the wrapper's current Claude state and, if it
-// differs from what the server last heard, wakes the sender. Safe to call with
-// stateMu held.
+// Report records state as the wrapper's current Claude state and wakes the
+// sender. Safe to call with stateMu held.
+//
+// It always wakes the sender rather than comparing against delivered here:
+// delivered only moves once an in-flight send returns, so a return to the
+// last delivered state during that send would look like no change and never
+// be sent, leaving the server on the in-flight state. sendLatest does the
+// dedupe after the send has settled, and the 1-slot wake channel keeps a
+// PostToolUse storm to at most one extra wake-up.
 func (r *statusReporter) Report(state string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	r.latest = state
-	changed := !r.hasDelivered || state != r.delivered
 	r.mu.Unlock()
-	if changed {
-		r.signal()
-	}
+	r.signal()
 }
 
 // RetryIfPending re-sends after a failed send. Called on every heartbeat tick,

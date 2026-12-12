@@ -244,6 +244,14 @@ func (w *Wrapper) setupRun(isResume bool) (*runResources, func(), error) {
 	// heartbeat reporting.
 	w.tmuxPaneID = paneIDFromEnv()
 
+	// Build the status reporter before any goroutine that reads
+	// w.statusReporter starts: the heartbeat loop calls RetryIfPending on it.
+	// It reports Claude state transitions to the server.
+	w.statusReporter = newStatusReporter(func() error {
+		return w.client.NotifyStatusChanged(w.missionID)
+	}, w.logger)
+	go w.statusReporter.Run(ctx)
+
 	// Write initial heartbeat and start periodic heartbeat loop
 	if err := w.client.Heartbeat(w.missionID, w.tmuxPaneID, ""); err != nil {
 		w.logger.Warn("Failed to write initial heartbeat", "error", err)
@@ -259,15 +267,10 @@ func (w *Wrapper) setupRun(isResume bool) (*runResources, func(), error) {
 	socketFilepath := config.GetMissionSocketFilepath(w.agencDirpath, w.missionID)
 	go startHTTPServer(ctx, socketFilepath, w, w.logger)
 
-	// Report Claude state transitions to the server. The sender starts now,
-	// but the first report waits for the socket to listen: the server answers
-	// by reading this wrapper's /status, and a read before the listener is up
-	// would find nothing. Transitions after that come from
+	// The first status report waits for the socket to listen: the server
+	// answers by reading this wrapper's /status, and a read before the
+	// listener is up would find nothing. Transitions after that come from
 	// handleClaudeUpdate, which can only run once the socket is live.
-	w.statusReporter = newStatusReporter(func() error {
-		return w.client.NotifyStatusChanged(w.missionID)
-	}, w.logger)
-	go w.statusReporter.Run(ctx)
 	go w.reportInitialStatus(ctx)
 
 	// Track whether a resumable conversation exists. For resumes, one already

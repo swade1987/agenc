@@ -21,6 +21,8 @@ type countingNotify struct {
 
 	// gate, when non-nil, is waited on by every call before it returns.
 	gate chan struct{}
+	// gateOn, when non-nil, is waited on only by the listed 1-based calls.
+	gateOn map[int32]chan struct{}
 	// started receives once per call, non-blocking, as the call begins.
 	started chan struct{}
 	// failOn holds the 1-based call numbers that return an error.
@@ -42,6 +44,9 @@ func (n *countingNotify) notify() error {
 	}
 	if n.gate != nil {
 		<-n.gate
+	}
+	if gate, ok := n.gateOn[callNumber]; ok {
+		<-gate
 	}
 	if n.failOn[callNumber] {
 		return errors.New("injected notify failure")
@@ -84,8 +89,30 @@ func waitForCalls(t *testing.T, n *countingNotify, want int32) {
 	}
 }
 
-// settle gives the sender goroutine time to make any call it was going to make.
-func settle() { time.Sleep(100 * time.Millisecond) }
+// settle gives the sender goroutine time to make a call it should NOT make.
+// Only used before negative assertions ("no further call"), which no polled
+// condition can prove; positive outcomes are polled with waitForDelivered.
+func settle() { time.Sleep(200 * time.Millisecond) }
+
+// lastDelivered is the state the server last acknowledged.
+func (r *statusReporter) lastDelivered() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.delivered
+}
+
+// waitForDelivered polls until the reporter has delivered want and the stub
+// has been called at least minCalls times, failing after a deadline.
+func waitForDelivered(t *testing.T, r *statusReporter, n *countingNotify, want string, minCalls int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for r.lastDelivered() != want || n.calls.Load() < minCalls {
+		if time.Now().After(deadline) {
+			t.Fatalf("delivered = %q after %d notify calls, want %q after at least %d", r.lastDelivered(), n.calls.Load(), want, minCalls)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
 
 // A PostToolUse storm reports "busy" once per tool call. Only the first is a
 // transition, so only the first may reach the server.
@@ -96,7 +123,7 @@ func TestStatusReporterDedupesRepeatedState(t *testing.T) {
 	for range 20 {
 		reporter.Report("busy")
 	}
-	waitForCalls(t, stub, 1)
+	waitForDelivered(t, reporter, stub, "busy", 1)
 	settle()
 
 	if got := stub.calls.Load(); got != 1 {
@@ -130,7 +157,7 @@ func TestStatusReporterCoalescesToLatest(t *testing.T) {
 	idleReported.Store(true)
 
 	close(stub.gate)
-	waitForCalls(t, stub, 2)
+	waitForDelivered(t, reporter, stub, "idle", 2)
 	settle()
 
 	if got := stub.calls.Load(); got > 2 {
@@ -155,14 +182,41 @@ func TestStatusReporterRetriesAfterFailure(t *testing.T) {
 	}
 
 	reporter.RetryIfPending()
-	waitForCalls(t, stub, 2)
-	settle()
+	waitForDelivered(t, reporter, stub, "busy", 2)
 
 	reporter.RetryIfPending()
 	settle()
 	if got := stub.calls.Load(); got != 2 {
 		t.Errorf("notify called %d times after a retry with nothing pending, want 2", got)
 	}
+}
+
+// A transition back to the last delivered state while a send is in flight must
+// still be sent. Comparing against "delivered" in Report would see the return
+// to X as no change — delivered is still X until the in-flight send of Y
+// lands — and the server would be left showing Y.
+func TestStatusReporterSendsReturnToDeliveredStateDuringInFlightSend(t *testing.T) {
+	gate := make(chan struct{})
+	stub := &countingNotify{
+		started: make(chan struct{}, 1),
+		gateOn:  map[int32]chan struct{}{2: gate},
+	}
+	reporter := startTestReporter(t, stub.notify)
+
+	reporter.Report("idle")
+	waitForDelivered(t, reporter, stub, "idle", 1)
+	<-stub.started // drain call 1's start signal
+
+	reporter.Report("busy")
+	select {
+	case <-stub.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the send of busy never started")
+	}
+	reporter.Report("idle")
+	close(gate)
+
+	waitForDelivered(t, reporter, stub, "idle", 3)
 }
 
 // Report is called with stateMu held, and the server's reconcile reads the
@@ -179,8 +233,10 @@ func TestStatusReporterReportDoesNotBlock(t *testing.T) {
 	for i := range 1000 {
 		reporter.Report(states[i%len(states)])
 	}
-	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
-		t.Errorf("1000 Report calls took %v with notify blocked, want under 100ms", elapsed)
+	// The bound is loose so it holds under -race on a loaded CI runner; a
+	// Report that blocked on notify would never return at all.
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("1000 Report calls took %v with notify blocked, want under 1s", elapsed)
 	}
 }
 
@@ -309,5 +365,59 @@ if [ "$1" = "display-message" ]; then echo "@7"; fi
 		if strings.Join(got, "\n") != strings.Join(step.want, "\n") {
 			t.Errorf("%s: tmux calls = %q, want %q", step.name, got, step.want)
 		}
+	}
+}
+
+// reportInitialStatus reports the starting state once the socket is ready.
+func TestReportInitialStatusReportsOnceSocketIsReady(t *testing.T) {
+	w := &Wrapper{socketReady: make(chan struct{}), claudeIdle: true}
+	w.statusReporter = newStatusReporter(func() error { return nil }, slog.Default())
+
+	returned := make(chan struct{})
+	go func() {
+		w.reportInitialStatus(context.Background())
+		close(returned)
+	}()
+
+	select {
+	case <-returned:
+		t.Fatal("reportInitialStatus returned before the socket was ready")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if got := w.statusReporter.lastReported(); got != "" {
+		t.Fatalf("reported %q before the socket was ready", got)
+	}
+
+	w.markSocketReady()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reportInitialStatus did not return after the socket became ready")
+	}
+	if got := w.statusReporter.lastReported(); got != "idle" {
+		t.Errorf("initial report = %q, want \"idle\"", got)
+	}
+}
+
+// A wrapper shutting down before its socket ever listened reports nothing.
+func TestReportInitialStatusReturnsOnCancelWithoutReporting(t *testing.T) {
+	w := &Wrapper{socketReady: make(chan struct{}), claudeIdle: true}
+	w.statusReporter = newStatusReporter(func() error { return nil }, slog.Default())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	returned := make(chan struct{})
+	go func() {
+		w.reportInitialStatus(ctx)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reportInitialStatus did not return after its context was cancelled")
+	}
+	if got := w.statusReporter.lastReported(); got != "" {
+		t.Errorf("reported %q after cancel, want nothing", got)
 	}
 }
