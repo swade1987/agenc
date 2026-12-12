@@ -298,3 +298,27 @@ func TestReloadErrorLeavesPaneIDUnchanged(t *testing.T) {
 		t.Errorf("stored pane ID changed to %v, want 42", after.TmuxPane)
 	}
 }
+
+// TestRequiredCallerSessionEmptyWithoutErrorIsWorded checks that a backend
+// which reports an empty session with no error yields a readable message,
+// not one ending in "<nil>".
+func TestRequiredCallerSessionEmptyWithoutErrorIsWorded(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	fake.PoolName = "" // a pool pane then reports session "" with no error
+	srv.terminal = fake
+	paneID, err := fake.CreatePoolWindow("m", "true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = srv.resolveRequiredCallerSession("", paneID)
+	if err == nil {
+		t.Fatal("expected an error for an empty session")
+	}
+	if strings.Contains(err.Error(), "<nil>") {
+		t.Errorf("error mentions <nil>: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), paneID) {
+		t.Errorf("error does not name the pane: %q", err.Error())
+	}
+}

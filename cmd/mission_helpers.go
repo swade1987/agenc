@@ -193,8 +193,8 @@ func getCallingSessionName() string {
 }
 
 // rexBlockEnvVar is the variable Rex sets in every block it runs: the block's
-// own ID, "block:<uuid>".
-const rexBlockEnvVar = "REX_BLOCK"
+// own ID, "block:<uuid>". Protected: see config.RexBlockEnvVar.
+const rexBlockEnvVar = config.RexBlockEnvVar
 
 // getCallerTarget returns what the CLI sends the server to say where the user
 // is. Under tmux that is the session name, exactly as before, and pane is

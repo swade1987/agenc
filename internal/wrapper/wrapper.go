@@ -1083,5 +1083,5 @@ func paneIDFromEnv() string {
 			return strings.TrimPrefix(tmuxPane, "%")
 		}
 	}
-	return os.Getenv("REX_BLOCK")
+	return os.Getenv(config.RexBlockEnvVar)
 }

@@ -273,7 +273,7 @@ func runMissionNewWithClone() error {
 		fmt.Printf("Mission directory: %s\n", config.GetMissionDirpath(agencDirpath, missionRecord.ID))
 	}
 
-	printLaunchDestination(tmuxSession)
+	printLaunchDestination(tmuxSession, callingPane)
 
 	return nil
 }
@@ -399,7 +399,7 @@ func createAndLaunchAdjutantMission(initialPrompt string) error {
 
 	fmt.Printf("Created Adjutant mission: %s\n", missionRecord.ShortID)
 
-	printLaunchDestination(tmuxSession)
+	printLaunchDestination(tmuxSession, callingPane)
 
 	return nil
 }
@@ -540,25 +540,47 @@ func createAndLaunchMission(
 
 	fmt.Printf("Created mission: %s\n", missionRecord.ShortID)
 
-	printLaunchDestination(tmuxSession)
+	printLaunchDestination(tmuxSession, callingPane)
 
 	return nil
 }
 
-// printLaunchDestination reports where the new mission ended up. The headless
-// check must come first: headless missions are never linked into a user tmux
-// session, whatever the source, so the source/session-based messages would
-// misreport them (agenc-vupc).
-func printLaunchDestination(tmuxSession string) {
-	if headlessFlag {
-		fmt.Println("Running headless (pool window; not linked to any tmux session)")
-		return
+// printLaunchDestination reports where the new mission ended up. callingPane
+// is what getCallerTarget returned: non-empty only under Rex, where the server
+// moves the new window into that pane's session.
+func printLaunchDestination(tmuxSession, callingPane string) {
+	fmt.Println(launchDestinationMessage(headlessFlag, sourceFlag, tmuxSession, callingPane, callerIsUnderRex()))
+}
+
+// callerIsUnderRex reports whether getCallerTarget would pick the Rex block,
+// from the environment alone: Rex set REX_BLOCK and there is no tmux session
+// to prefer. It never queries tmux, so the headless path stays as it was.
+func callerIsUnderRex() bool {
+	return os.Getenv(rexBlockEnvVar) != "" &&
+		os.Getenv(config.CallingSessionNameEnvVar) == "" &&
+		os.Getenv("TMUX") == ""
+}
+
+// launchDestinationMessage words printLaunchDestination's line as plain text.
+// The headless check must come first: headless missions are never linked into
+// a user session, whatever the source, so the source/session-based messages
+// would misreport them (agenc-vupc). The tmux wording is unchanged; under Rex
+// a calling pane means the window was shown in the caller's session, and the
+// wording names no tmux-only concept.
+func launchDestinationMessage(headless bool, source, tmuxSession, callingPane string, underRex bool) string {
+	if headless {
+		if underRex {
+			return "Running headless (pool window; not linked to any session)"
+		}
+		return "Running headless (pool window; not linked to any tmux session)"
 	}
-	if tmuxSession != "" || sourceFlag == "mission" {
-		fmt.Println("Launched in tmux pool")
-		return
+	if tmuxSession == "" && callingPane != "" {
+		return "Launched in a pool window, shown in your current session"
 	}
-	fmt.Println("Running in background (pool window)")
+	if tmuxSession != "" || source == "mission" {
+		return "Launched in tmux pool"
+	}
+	return "Running in background (pool window)"
 }
 
 // promptForRepoLocator interactively prompts the user for a repo locator,

@@ -793,8 +793,11 @@ func (s *Server) resolveRequiredCallerSession(tmuxSession, callingPane string) (
 		return "", newHTTPError(http.StatusBadRequest, "tmux_session or calling_pane is required")
 	}
 	session, err := s.resolveCallerSession(tmuxSession, callingPane)
-	if err != nil || session == "" {
+	if err != nil {
 		return "", newHTTPErrorf(http.StatusBadRequest, "could not resolve the session of calling pane %s: %v", callingPane, err)
+	}
+	if session == "" {
+		return "", newHTTPErrorf(http.StatusBadRequest, "could not resolve the session of calling pane %s: the terminal backend reported no session for it", callingPane)
 	}
 	return session, nil
 }
@@ -927,7 +930,7 @@ func (s *Server) stopWrapper(missionID string) error {
 	}
 
 	if pid == 0 || !IsProcessRunning(pid) {
-		_ = os.Remove(pidFilepath)
+		removePIDFileIfOwned(pidFilepath, pid)
 		return nil
 	}
 
@@ -943,7 +946,7 @@ func (s *Server) stopWrapper(missionID string) error {
 	deadline := time.Now().Add(stopTimeout)
 	for time.Now().Before(deadline) {
 		if !IsProcessRunning(pid) {
-			_ = os.Remove(pidFilepath)
+			removePIDFileIfOwned(pidFilepath, pid)
 			return nil
 		}
 		time.Sleep(stopTick)
@@ -951,8 +954,21 @@ func (s *Server) stopWrapper(missionID string) error {
 
 	// Force kill if still running
 	_ = process.Signal(syscall.SIGKILL)
-	_ = os.Remove(pidFilepath)
+	removePIDFileIfOwned(pidFilepath, pid)
 	return nil
+}
+
+// removePIDFileIfOwned removes the PID file only while it still holds pid. A
+// replacement wrapper (Rex respawns start the new wrapper before the old one
+// dies) may already have written its own PID; deleting that file would make
+// the live wrapper look stopped, and the next attach would start a second one.
+// A file holding 0 (missing or empty) is removed as before.
+func removePIDFileIfOwned(pidFilepath string, pid int) {
+	current, err := ReadPID(pidFilepath)
+	if err != nil || current != pid {
+		return
+	}
+	_ = os.Remove(pidFilepath)
 }
 
 // handleDeleteMission handles DELETE /missions/{id}.

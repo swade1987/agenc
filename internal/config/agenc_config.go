@@ -245,6 +245,12 @@ const CallingMissionUUIDEnvVar = "AGENC_CALLING_MISSION_UUID"
 // "which session am I being invoked from?" — primarily attach/detach.
 const CallingSessionNameEnvVar = "AGENC_CALLING_SESSION_NAME"
 
+// RexBlockEnvVar is the variable Rex sets in every block it runs: the block's
+// own ID, "block:<uuid>". Under Rex it plays the role CallingSessionNameEnvVar
+// plays under tmux: the CLI sends it as the calling pane, and the server
+// resolves the attach or detach target from it.
+const RexBlockEnvVar = "REX_BLOCK"
+
 // CallingPaneIDEnvVar is the environment variable name that carries the pane a
 // palette command was invoked from into that command. Lives here rather than
 // beside its only writer in cmd/ so that it sits with its siblings and inside
