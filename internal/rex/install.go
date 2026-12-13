@@ -770,9 +770,7 @@ func Uninject(w io.Writer, initPath, agencDirpath string, tool ConfigTool) error
 	luaPath := filepath.Join(filepath.Dir(initPath), agencLuaFilename)
 	removedDir := false
 	if res.RemovedInclude || res.RemovedLua {
-		// os.Remove refuses a non-empty directory, so anything that is not
-		// ours keeps the directory.
-		removedDir = os.Remove(filepath.Dir(initPath)) == nil
+		removedDir = removeEmptyConfigDir(filepath.Dir(initPath))
 	}
 	switch {
 	case res.DeletedInit:
@@ -812,6 +810,17 @@ func Uninject(w io.Writer, initPath, agencDirpath string, tool ConfigTool) error
 		fmt.Fprintf(w, "Warning: rex keymap still shows %d bindings from agenc.lua\n", n)
 	}
 	return nil
+}
+
+// removeEmptyConfigDir removes dir only when it is a real directory (a
+// symlink to one is the user's, and os.Remove would unlink it whatever the
+// target holds) and empty; os.Remove refuses a non-empty directory.
+func removeEmptyConfigDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	return os.Remove(dir) == nil
 }
 
 func samePath(a, b string) bool {

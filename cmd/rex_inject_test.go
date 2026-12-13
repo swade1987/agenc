@@ -13,10 +13,21 @@ import (
 	"github.com/odyssey/agenc/internal/rex"
 )
 
+// restoreSilenceErrors undoes the SilenceErrors a direct RunE call sets, so
+// tests do not leak it into one another.
+func restoreSilenceErrors(t *testing.T) {
+	t.Helper()
+	inject, uninject := rexInjectCmd.SilenceErrors, rexUninjectCmd.SilenceErrors
+	t.Cleanup(func() {
+		rexInjectCmd.SilenceErrors, rexUninjectCmd.SilenceErrors = inject, uninject
+	})
+}
+
 // TestRexInjectAndUninjectCallRexWithAutostartOff runs both commands against a
 // fake rex that is the only thing on PATH, so no real Rex server can be
 // reached, and checks every call carries --autostart=false.
 func TestRexInjectAndUninjectCallRexWithAutostartOff(t *testing.T) {
+	restoreSilenceErrors(t)
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	if err := os.Mkdir(binDir, 0o755); err != nil {
@@ -95,6 +106,7 @@ func writeTerminalBackend(t *testing.T, agencDirpath, backend string) {
 }
 
 func TestRexInjectRefusesUnlessBackendIsRex(t *testing.T) {
+	restoreSilenceErrors(t)
 	tmp := t.TempDir()
 	agencDirpath := filepath.Join(tmp, "agenc")
 	initPath := filepath.Join(tmp, "rexcfg", "init.lua")
@@ -150,6 +162,7 @@ func TestRexUninjectAdviceOnlyWhenInstalledAndBackendLeavesRex(t *testing.T) {
 // TestRexInjectAndUninjectFailuresArePlain checks a refusal prints one plain
 // line on stderr (no Go frames), and still returns an error so the exit is 1.
 func TestRexInjectAndUninjectFailuresArePlain(t *testing.T) {
+	restoreSilenceErrors(t)
 	tmp := t.TempDir()
 	t.Setenv("PATH", tmp)
 	t.Setenv(config.TestEnvVar, "")
@@ -195,5 +208,25 @@ func TestRexInjectAndUninjectFailuresArePlain(t *testing.T) {
 		if strings.Contains(got, ".go:") || strings.Contains(got, "--- at") {
 			t.Errorf("%s: stderr has Go frames: %q", c.name, got)
 		}
+	}
+}
+
+// TestRexUsageErrorsStillPrint checks flag errors, which happen before RunE,
+// keep cobra's output.
+func TestRexUsageErrorsStillPrint(t *testing.T) {
+	var stderr bytes.Buffer
+	rootCmd.SetErr(&stderr)
+	rootCmd.SetOut(&bytes.Buffer{})
+	rootCmd.SetArgs([]string{"rex", "inject", "--bogus"})
+	t.Cleanup(func() {
+		rootCmd.SetErr(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetArgs(nil)
+	})
+	if err := rootCmd.Execute(); err == nil {
+		t.Fatal("expected an error")
+	}
+	if !strings.Contains(stderr.String(), "unknown flag") {
+		t.Errorf("stderr %q lacks the flag error (root %v inject %v)", stderr.String(), rootCmd.SilenceErrors, rexInjectCmd.SilenceErrors)
 	}
 }

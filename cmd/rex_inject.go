@@ -51,10 +51,7 @@ REX_CONFIG must be an absolute path.
 
 Remove everything inject added with "agenc rex uninject".`,
 	Args: cobra.NoArgs,
-	// The command prints its own plain failure line, so cobra must not print
-	// the error again with its stack frames.
-	SilenceErrors: true,
-	RunE:          runRexInject,
+	RunE: runRexInject,
 }
 
 func init() {
@@ -62,7 +59,15 @@ func init() {
 }
 
 func runRexInject(cmd *cobra.Command, args []string) error {
+	silenceCobraErrors(cmd)
 	return reportRexFailure(cmd, runRexInjectInner(cmd))
+}
+
+// silenceCobraErrors is called from RunE, so only failures of the command
+// itself are printed by reportRexFailure as one plain line; flag and argument
+// errors happen before RunE and keep cobra's own output.
+func silenceCobraErrors(cmd *cobra.Command) {
+	cmd.SilenceErrors = true
 }
 
 // reportRexFailure prints err as the one plain line a person needs and

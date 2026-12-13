@@ -821,6 +821,20 @@ run_test "the empty config dir is gone after rex uninject" \
     test -e "${rex_fresh_dirpath}"
 rm -rf "${rex_fresh_dirpath}"
 
+total=$((total + 1))
+printf "  %-50s " "rex inject --bogus prints the flag error..."
+rex_output=""
+rex_exit=0
+rex_output="$("${agenc_test}" rex inject --bogus 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -ne 0 ] && text_matches "${rex_output}" -F -- "unknown flag"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected non-zero naming the unknown flag)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
 run_test "config unset terminalBackend after the rex inject tests" \
     0 \
     "${agenc_test}" config unset terminalBackend

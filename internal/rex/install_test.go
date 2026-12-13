@@ -950,3 +950,59 @@ func TestRexUninjectRemovesAnEmptyConfigDir(t *testing.T) {
 		}
 	})
 }
+
+func TestRexUninjectNeverRemovesASymlinkedConfigDir(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "")
+	agenc := t.TempDir()
+	for _, other := range []bool{false, true} {
+		root := t.TempDir()
+		target := filepath.Join(root, "target")
+		link := filepath.Join(root, "rex")
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		initPath := filepath.Join(link, "init.lua")
+		if _, err := Install(initPath, testLua); err != nil {
+			t.Fatal(err)
+		}
+		otherPath := filepath.Join(target, "other.lua")
+		if other {
+			writeFile(t, otherPath, "-- mine\n", 0o644)
+		}
+		if err := Uninject(&bytes.Buffer{}, initPath, agenc, (&fakeConfigTool{missing: true}).tool()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(link); err != nil {
+			t.Errorf("other=%v: the symlinked config dir was removed", other)
+		}
+		if exists(t, filepath.Join(target, "agenc.lua")) {
+			t.Errorf("other=%v: agenc.lua not removed", other)
+		}
+		if other && !exists(t, otherPath) {
+			t.Error("another file was removed")
+		}
+	}
+}
+
+func TestRexUninjectKeepsEverythingButOursInANonEmptyDir(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "")
+	dir := filepath.Join(t.TempDir(), "rex")
+	initPath := filepath.Join(dir, "init.lua")
+	if _, err := Install(initPath, testLua); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(dir, "lua", "deep.lua")
+	if err := os.MkdirAll(filepath.Dir(sub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, sub, "-- mine\n", 0o644)
+	if err := Uninject(&bytes.Buffer{}, initPath, t.TempDir(), (&fakeConfigTool{missing: true}).tool()); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(t, sub) || exists(t, filepath.Join(dir, "agenc.lua")) {
+		t.Error("removed something that was not AgenC's, or left agenc.lua")
+	}
+}

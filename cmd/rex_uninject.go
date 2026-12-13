@@ -21,9 +21,8 @@ file the link points to.
 
 Afterwards the Rex config is reloaded, except under AGENC_TEST_ENV, where
 uninject also refuses any init.lua outside the AgenC directory.`,
-	Args:          cobra.NoArgs,
-	SilenceErrors: true,
-	RunE:          runRexUninject,
+	Args: cobra.NoArgs,
+	RunE: runRexUninject,
 }
 
 func init() {
@@ -31,6 +30,7 @@ func init() {
 }
 
 func runRexUninject(cmd *cobra.Command, args []string) error {
+	silenceCobraErrors(cmd)
 	return reportRexFailure(cmd, runRexUninjectInner(cmd))
 }
 
