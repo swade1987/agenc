@@ -337,6 +337,19 @@ func (s *Server) handleListMissions(w http.ResponseWriter, r *http.Request) erro
 		return newHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
+	// shown_with_pane narrows to the missions the caller's session shows. The
+	// caller sends only its block ID; the backend names the session.
+	if shownWithPane := r.URL.Query().Get("shown_with_pane"); shownWithPane != "" {
+		session, err := s.terminal.SessionOfPane(shownWithPane)
+		if err == nil && session == "" {
+			err = fmt.Errorf("the backend reported no session")
+		}
+		if err != nil {
+			return newHTTPErrorf(http.StatusBadRequest, "cannot resolve session of pane %q: %v", shownWithPane, err)
+		}
+		missions = s.missionsShownInSession(missions, session)
+	}
+
 	for _, m := range missions {
 		s.enrichMissionWithSessionTitle(m)
 	}
@@ -357,6 +370,24 @@ func (s *Server) handleListMissions(w http.ResponseWriter, r *http.Request) erro
 
 	writeJSON(w, http.StatusOK, responses)
 	return nil
+}
+
+// missionsShownInSession keeps the missions whose pane the given session shows.
+func (s *Server) missionsShownInSession(missions []*database.Mission, session string) []*database.Mission {
+	paneSessions := s.linkedPaneSessions()
+	var kept []*database.Mission
+	for _, m := range missions {
+		if m.TmuxPane == nil {
+			continue
+		}
+		for _, name := range paneSessions[*m.TmuxPane] {
+			if name == session {
+				kept = append(kept, m)
+				break
+			}
+		}
+	}
+	return kept
 }
 
 // handleGetMission handles GET /missions/{id}.

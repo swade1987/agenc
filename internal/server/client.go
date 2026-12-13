@@ -215,6 +215,9 @@ type ListMissionsRequest struct {
 	SourceID        string
 	Since           *time.Time
 	Until           *time.Time
+	// ShownWithPane, when set, keeps only missions shown in the session that
+	// shows this pane (a Rex block ID); the server resolves the session.
+	ShownWithPane string
 }
 
 // ListMissions fetches missions from the server with optional filtering.
@@ -235,6 +238,9 @@ func (c *Client) ListMissions(req ListMissionsRequest) ([]*database.Mission, err
 	}
 	if req.Until != nil {
 		params = append(params, "until="+req.Until.UTC().Format(time.RFC3339))
+	}
+	if req.ShownWithPane != "" {
+		params = append(params, "shown_with_pane="+url.QueryEscape(req.ShownWithPane))
 	}
 	if len(params) > 0 {
 		path += "?" + strings.Join(params, "&")

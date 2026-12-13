@@ -1039,6 +1039,23 @@ else
     failed=$((failed + 1))
 fi
 
+# The detach picker under Rex lists with shown_with_pane=<REX_BLOCK>; the server
+# resolves the caller's session and answers 400 for a block it cannot place.
+# This exercises the new list filter end to end: the CLI sends the block, and
+# the server's refusal comes back to the user instead of an empty picker or a
+# "needs a tmux session" error.
+total=$((total + 1))
+printf "  %-50s " "mission detach picker sends the Rex block..."
+detach_picker_output=$(env -u TMUX -u AGENC_CALLING_SESSION_NAME REX_BLOCK=@e2e-no-such-block "${agenc_test}" mission detach 2>&1 || true)
+if text_matches "${detach_picker_output}" -E "cannot resolve session of pane" && ! text_matches "${detach_picker_output}" -E "needs a tmux session"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (expected the server's unresolvable-pane error)"
+    echo "    Output: ${detach_picker_output}" | head -5
+    failed=$((failed + 1))
+fi
+
 echo ""
 echo "--- Mission time filtering (requires server) ---"
 

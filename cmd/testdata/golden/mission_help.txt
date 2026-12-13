@@ -6,7 +6,7 @@ Usage:
 Available Commands:
   archive     Stop and archive one or more missions
   attach      Attach a mission to your current session
-  detach      Detach a mission from the current tmux session
+  detach      Detach a mission from the current session
   inspect     Print information about a mission
   ls          List active missions
   new         Create a new mission and launch claude
