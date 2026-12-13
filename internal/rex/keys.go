@@ -72,6 +72,9 @@ func translateSendKey(tmuxName string) (sendItem, error) {
 	var base string
 	if k, ok := namedKeys[strings.ToLower(rest)]; ok {
 		base = k
+		if base == "shift+tab" { // BTab is already Shift-Tab: S-BTab must not say shift twice
+			base, shift = "tab", true
+		}
 	} else if utf8.RuneCountInString(rest) == 1 {
 		if shift {
 			return sendItem{}, unsupportedKey(tmuxName)

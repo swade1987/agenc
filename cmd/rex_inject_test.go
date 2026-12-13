@@ -36,6 +36,8 @@ esac
 	t.Setenv("AGENC_DIRPATH", filepath.Join(tmp, "agenc"))
 	t.Setenv("REX_CONFIG", initPath)
 
+	writeTerminalBackend(t, filepath.Join(tmp, "agenc"), "rex")
+
 	var out bytes.Buffer
 	rexInjectCmd.SetOut(&out)
 	rexUninjectCmd.SetOut(&out)
@@ -70,5 +72,74 @@ esac
 	}
 	if !strings.Contains(out.String(), "Rex reports 1 bindings from agenc.lua") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// writeTerminalBackend writes a config.yml holding only terminalBackend.
+func writeTerminalBackend(t *testing.T, agencDirpath, backend string) {
+	t.Helper()
+	configFilepath := config.GetConfigFilepath(agencDirpath)
+	if err := os.MkdirAll(filepath.Dir(configFilepath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := ""
+	if backend != "" {
+		body = "terminalBackend: " + backend + "\n"
+	}
+	if err := os.WriteFile(configFilepath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRexInjectRefusesUnlessBackendIsRex(t *testing.T) {
+	tmp := t.TempDir()
+	agencDirpath := filepath.Join(tmp, "agenc")
+	initPath := filepath.Join(tmp, "rexcfg", "init.lua")
+	t.Setenv(config.TestEnvVar, "")
+	t.Setenv("AGENC_DIRPATH", agencDirpath)
+	t.Setenv("REX_CONFIG", initPath)
+	t.Setenv("PATH", t.TempDir())
+
+	for _, backend := range []string{"", "tmux"} {
+		writeTerminalBackend(t, agencDirpath, backend)
+		err := runRexInject(rexInjectCmd, nil)
+		if err == nil {
+			t.Fatalf("backend %q: inject succeeded", backend)
+		}
+		for _, want := range []string{"agenc config set terminalBackend rex", "agenc server stop"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("backend %q: message %q lacks %q", backend, err.Error(), want)
+			}
+		}
+		if _, statErr := os.Stat(initPath); !os.IsNotExist(statErr) {
+			t.Errorf("backend %q: inject wrote %s despite refusing", backend, initPath)
+		}
+	}
+}
+
+func TestRexUninjectAdviceOnlyWhenInstalledAndBackendLeavesRex(t *testing.T) {
+	tmp := t.TempDir()
+	agencDirpath := filepath.Join(tmp, "agenc")
+	initPath := filepath.Join(tmp, "rexcfg", "init.lua")
+	t.Setenv(config.TestEnvVar, "")
+	t.Setenv("REX_CONFIG", initPath)
+
+	if got := rexUninjectAdvice(agencDirpath, "tmux"); got != "" {
+		t.Errorf("advice with nothing installed: %q", got)
+	}
+	if err := os.MkdirAll(filepath.Dir(initPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	block := "-- >>> AgenC keybindings (agenc rex uninject removes this) >>>\nrequire(\"agenc\")\n-- <<< AgenC keybindings <<<\n"
+	if err := os.WriteFile(initPath, []byte(block), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, backend := range []string{"tmux", ""} {
+		if got := rexUninjectAdvice(agencDirpath, backend); !strings.Contains(got, "agenc rex uninject") {
+			t.Errorf("backend %q installed: advice %q", backend, got)
+		}
+	}
+	if got := rexUninjectAdvice(agencDirpath, "rex"); got != "" {
+		t.Errorf("advice when staying on rex: %q", got)
 	}
 }

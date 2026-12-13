@@ -47,6 +47,7 @@ func TestTranslateSendKeyByteEquivalents(t *testing.T) {
 		{"C-Left", key("ctrl+left")}, {"M-Left", key("alt+left")}, {"S-Up", key("shift+up")},
 		{"M-Enter", key("alt+enter")}, {"C-M-Left", key("ctrl+alt+left")},
 		{"S-M-C-Right", key("ctrl+alt+shift+right")}, {"S-F5", key("shift+f5")},
+		{"S-BTab", key("shift+tab")}, {"C-BTab", key("ctrl+shift+tab")}, {"M-S-BTab", key("alt+shift+tab")},
 		{"C-PPage", key("ctrl+pageup")}, {"C-Enter", key("ctrl+enter")},
 		// Text.
 		{"hello", text("hello")}, {"ls -la", text("ls -la")}, {"", text("")}, {"^", text("^")},

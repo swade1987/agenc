@@ -72,10 +72,12 @@ func runRexPaletteItems(cmd *cobra.Command, args []string) error {
 	}
 	out, err := renderRexPaletteItems(missionUUID, unread)
 	if err != nil {
-		return err
+		failRexAction(err)
 	}
-	_, err = os.Stdout.Write(out)
-	return err
+	if _, err := os.Stdout.Write(out); err != nil {
+		failRexAction(err)
+	}
+	return nil
 }
 
 // renderRexPaletteItems builds the palette-items JSON. Every string, including

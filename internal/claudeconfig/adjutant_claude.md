@@ -239,7 +239,7 @@ The emoji shows in the Rex Mac and iPhone apps. Under tmux, tab names carry no s
 1. Set the backend: `agenc config set terminalBackend rex`, then `agenc server stop` (see above).
 2. Run `agenc rex inject`. It writes `agenc.lua` next to Rex's `init.lua` (`$REX_CONFIG`, else `$XDG_CONFIG_HOME/rex/init.lua`, else `~/.config/rex/init.lua`) and appends one marked `require("agenc")` block to `init.lua`. It then checks the config with `rex config check` and reloads Rex.
 3. After upgrading AgenC, run `agenc rex inject` again: it re-pins the `agenc` binary that Rex executes. Changing the palette key or a palette command with `agenc config` regenerates the bindings by itself once inject has been run.
-4. To remove it, run `agenc rex uninject`. It deletes `agenc.lua` and the marked block, and `init.lua` itself only if inject created it.
+4. To remove it, run `agenc rex uninject`. It deletes `agenc.lua` and the marked block, and `init.lua` itself only if inject created it. Run it too when switching `terminalBackend` back to tmux: the keys stay bound in Rex and take Ctrl+Y and the others away from tmux running inside Rex. `agenc rex inject` refuses unless `terminalBackend` is `rex`.
 
 The default keys, the same as under tmux but written the Rex way:
 

@@ -26,6 +26,11 @@ inject refuses to overwrite an agenc.lua it did not write, and never writes
 through a symlinked init.lua: if init.lua is a symlink, add the block it
 prints to the file the link points to, then run inject again.
 
+inject refuses unless terminalBackend is rex: Rex applies its bindings before
+tmux sees the key, so under the tmux backend they would take Ctrl+Y and the
+others away from tmux running inside Rex. Switching terminalBackend away from
+rex while the keybindings are installed prints a reminder to run uninject.
+
 Under AGENC_TEST_ENV, inject refuses any init.lua outside the AgenC
 directory and never reloads Rex.
 

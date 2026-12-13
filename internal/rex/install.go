@@ -579,7 +579,7 @@ func luaParams(agencDirpath string) (LuaParams, []string, error) {
 	if path == "" {
 		path = rexServerPATH
 	}
-	p := LuaParams{AgencPath: agencPath, PATH: path, Bindings: bindings, AgencDirpath: luaAgencDirpath(agencDirpath)}
+	p := LuaParams{AgencPath: agencPath, PATH: path, Bindings: bindings, AgencDirpath: luaAgencDirpath(agencDirpath), TestEnv: config.IsTestEnv()}
 	return p, skipped, nil
 }
 
@@ -614,7 +614,7 @@ func BuildAgencLua(agencDirpath string) (string, []string, error) {
 	return GenerateAgencLua(p), skipped, nil
 }
 
-// pinnedParams reads the agenc path, PATH and AGENC_DIRPATH that
+// pinnedParams reads the agenc path, PATH, AGENC_DIRPATH and AGENC_TEST_ENV that
 // GenerateAgencLua wrote into an installed agenc.lua. It accepts only the
 // exact lines the generator emits.
 func pinnedParams(lua string) (LuaParams, bool) {
@@ -633,14 +633,20 @@ func pinnedParams(lua string) (LuaParams, bool) {
 				return p, false
 			}
 			p.PATH = v
+			if d, ok := strings.CutPrefix(r, ", AGENC_DIRPATH = "); ok {
+				if p.AgencDirpath, r, ok = parseLuaString(d); !ok || p.AgencDirpath == "" {
+					return p, false
+				}
+			}
+			if t, ok := strings.CutPrefix(r, ", "+config.TestEnvVar+" = "); ok {
+				if v, r2, ok := parseLuaString(t); !ok || v != "1" {
+					return p, false
+				} else {
+					p.TestEnv, r = true, r2
+				}
+			}
 			if r != "}" {
-				d, ok := strings.CutPrefix(r, ", AGENC_DIRPATH = ")
-				if !ok {
-					return p, false
-				}
-				if p.AgencDirpath, r, ok = parseLuaString(d); !ok || r != "}" || p.AgencDirpath == "" {
-					return p, false
-				}
+				return p, false
 			}
 			gotEnv = true
 		}
@@ -824,6 +830,18 @@ func RefreshIfInstalled(agencDirpath string) error {
 		return err
 	}
 	return refreshIfInstalled(initPath, agencDirpath, NewConfigTool())
+}
+
+// Installed reports whether AgenC's block is in the Rex config. Like
+// RefreshIfInstalled it looks only at a config the test environment allows,
+// and treats an unreadable one as not installed.
+func Installed(agencDirpath string) bool {
+	initPath, err := CurrentRexConfigFilepath()
+	if err != nil || GuardTestEnv(initPath, agencDirpath) != nil {
+		return false
+	}
+	content, err := os.ReadFile(initPath)
+	return err == nil && strings.Contains(string(content), sentinelBegin)
 }
 
 func refreshIfInstalled(initPath, agencDirpath string, tool ConfigTool) error {

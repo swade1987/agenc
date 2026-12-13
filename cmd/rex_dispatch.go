@@ -57,6 +57,13 @@ func init() {
 // It is a sentence for a person, printed as is, so it is capitalised.
 var errRexNoMission = errors.New("No AgenC mission in this pane") //nolint:staticcheck // ST1005: user-facing message, shown verbatim
 
+// errRexNeedsTab is what a key pressed outside a Rex terminal tab reports. It
+// names no flag, because the person reading it may be on a phone and cannot
+// act on one.
+func errRexNeedsTab(name string) error {
+	return fmt.Errorf("%q can only run from a terminal tab in Rex. Open this from a terminal tab in Rex.", name) //nolint:staticcheck // ST1005: user-facing message, shown verbatim
+}
+
 // rexServerDefaultPATH is the Rex server's own PATH (read from the server
 // process). It is the floor when the caller supplied none: a layer or split
 // created through Rex does not inherit the caller's PATH.
@@ -94,7 +101,24 @@ func runRexDispatch(cmd *cobra.Command, args []string) error {
 		fmt.Fprintln(os.Stderr, errRexNoMission)
 		os.Exit(3)
 	}
-	return err
+	if err != nil {
+		failRexAction(err)
+	}
+	return nil
+}
+
+// rexActionFailureMessage is what Rex shows when an action fails: the plain
+// cause, with none of the Go stack frames stacktrace's default format adds.
+// The generated agenc.lua raises the whole of stderr, and that is what an
+// iPhone user reads.
+func rexActionFailureMessage(err error) string {
+	return stacktrace.RootCause(err).Error()
+}
+
+// failRexAction prints err as one plain line on stderr and exits 1.
+func failRexAction(err error) {
+	fmt.Fprintln(os.Stderr, rexActionFailureMessage(err))
+	os.Exit(1)
 }
 
 func newRexDispatcher() rexDispatcher {
@@ -177,13 +201,13 @@ func (d rexDispatcher) run(name string, entry config.ResolvedPaletteCommand, pla
 		return d.start([]string{"sh", "-c", entry.Command}, rexChildEnviron(d.environ, env))
 	case rex.PlanNewTab:
 		if session == "" {
-			return fmt.Errorf("palette command %q needs the calling Rex session (--%s)", name, rexSessionFlagName)
+			return errRexNeedsTab(name)
 		}
 		return d.runner.NewTab(session, cwd, rexInteractiveEnv(env))
 	}
 
 	if block == "" {
-		return fmt.Errorf("palette command %q needs the calling Rex block (--%s)", name, rexBlockFlagName)
+		return errRexNeedsTab(name)
 	}
 	switch plan.Kind {
 	case rex.PlanLayer:

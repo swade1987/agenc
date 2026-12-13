@@ -61,6 +61,12 @@ func runConfigUnset(cmd *cobra.Command, args []string) error {
 
 	fmt.Printf("%s unset (reverted to default)\n", key)
 
+	if key == "terminalBackend" {
+		if advice := rexUninjectAdvice(agencDirpath, ""); advice != "" {
+			fmt.Println(advice)
+		}
+	}
+
 	if isTmuxKeybindingKey(key) {
 		if err := tmux.RefreshKeybindings(agencDirpath); err != nil {
 			fmt.Printf("Warning: failed to reload tmux keybindings: %v\n", err)

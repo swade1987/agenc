@@ -14,7 +14,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/mieubrisse/stacktrace"
+
 	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/rex"
 )
 
 const rexTestMissionUUID = "11111111-2222-3333-4444-555555555555"
@@ -544,5 +547,34 @@ func TestResolveMissionForPaneTmuxUnchanged(t *testing.T) {
 	}
 	if !slices.Contains(queried, "42") || !slices.Contains(queried, "block:u-1") || slices.Contains(queried, "%42") {
 		t.Errorf("server saw %v", queried)
+	}
+}
+
+func TestRexActionFailureMessageHasNoStackFrames(t *testing.T) {
+	wrapped := stacktrace.Propagate(stacktrace.Propagate(errors.New("unknown palette command \"x\""), "outer"), "outermost")
+	if !strings.Contains(wrapped.Error(), "--- at ") {
+		t.Fatalf("test needs an error that carries stack frames, got %q", wrapped.Error())
+	}
+	got := rexActionFailureMessage(wrapped)
+	if got != `unknown palette command "x"` {
+		t.Errorf("message = %q", got)
+	}
+	if strings.Contains(got, "--- at ") || strings.Contains(got, ".go:") {
+		t.Errorf("message carries stack frames: %q", got)
+	}
+}
+
+func TestRexDispatchNeedsATabMessageNamesNoFlags(t *testing.T) {
+	d := rexDispatcher{}
+	for _, err := range []error{
+		d.run("sideShell", config.ResolvedPaletteCommand{}, rex.Plan{Kind: rex.PlanSplitShell}, nil, "", nil, "", ""),
+		d.run("newTab", config.ResolvedPaletteCommand{}, rex.Plan{Kind: rex.PlanNewTab}, nil, "", nil, "", ""),
+	} {
+		if err == nil {
+			t.Fatal("want an error with no block or session")
+		}
+		if strings.Contains(err.Error(), "--") || !strings.Contains(err.Error(), "Open this from a terminal tab in Rex.") {
+			t.Errorf("message %q must name no flag and say where to open it", err.Error())
+		}
 	}
 }

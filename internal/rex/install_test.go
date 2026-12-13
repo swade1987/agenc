@@ -854,3 +854,53 @@ func TestCurrentRexConfigFilepathRefusesRelative(t *testing.T) {
 func isEditedMarker(err error) bool {
 	return err != nil && strings.Contains(err.Error(), errEditedMarker.Error())
 }
+
+func TestLuaParamsCarriesTestEnvOnlyUnderTestEnv(t *testing.T) {
+	agencDirpath := t.TempDir()
+	t.Setenv(config.TestEnvVar, "")
+	p, _, err := luaParams(agencDirpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TestEnv || strings.Contains(GenerateAgencLua(p), config.TestEnvVar) {
+		t.Errorf("outside the test env agenc.lua must not mention %s", config.TestEnvVar)
+	}
+	t.Setenv(config.TestEnvVar, "1")
+	p, _, err = luaParams(agencDirpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.TestEnv || !strings.Contains(GenerateAgencLua(p), `AGENC_TEST_ENV = "1"}`) {
+		t.Errorf("under the test env agenc.lua must carry %s:\n%s", config.TestEnvVar, GenerateAgencLua(p))
+	}
+}
+
+func TestPinnedParamsRoundTripsTestEnv(t *testing.T) {
+	in := LuaParams{AgencPath: "/a/agenc", PATH: "/bin", AgencDirpath: "/x/y", TestEnv: true}
+	got, ok := pinnedParams(GenerateAgencLua(in))
+	if !ok || got.TestEnv != true || got.AgencDirpath != "/x/y" || got.PATH != "/bin" {
+		t.Errorf("pinnedParams = %+v, %v", got, ok)
+	}
+	bad := strings.Replace(GenerateAgencLua(in), `AGENC_TEST_ENV = "1"`, `AGENC_TEST_ENV = "0"`, 1)
+	if _, ok := pinnedParams(bad); ok {
+		t.Error("pinnedParams accepted AGENC_TEST_ENV other than 1")
+	}
+}
+
+func TestRefreshKeepsPinnedTestEnv(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "1")
+	agencDirpath := t.TempDir()
+	dir := agencDirpath
+	initPath := filepath.Join(dir, "init.lua")
+	pinned := LuaParams{AgencPath: "/pinned/agenc", PATH: "/pinned/bin", AgencDirpath: agencDirpath, TestEnv: true}
+	if _, err := Install(initPath, GenerateAgencLua(pinned)); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfigTool{checkOut: cleanCheck}
+	if err := refreshIfInstalled(initPath, agencDirpath, f.tool()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, "agenc.lua")); !strings.Contains(got, `AGENC_TEST_ENV = "1"}`) {
+		t.Errorf("refresh dropped AGENC_TEST_ENV:\n%s", got)
+	}
+}

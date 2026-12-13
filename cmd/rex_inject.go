@@ -33,6 +33,11 @@ inject refuses to overwrite an agenc.lua it did not write, and never writes
 through a symlinked init.lua: if init.lua is a symlink, add the block it
 prints to the file the link points to, then run inject again.
 
+inject refuses unless terminalBackend is rex: Rex applies its bindings before
+tmux sees the key, so under the tmux backend they would take Ctrl+Y and the
+others away from tmux running inside Rex. Switching terminalBackend away from
+rex while the keybindings are installed prints a reminder to run uninject.
+
 Under AGENC_TEST_ENV, inject refuses any init.lua outside the AgenC
 directory and never reloads Rex.
 
@@ -56,7 +61,38 @@ func runRexInject(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := requireRexBackend(agencDirpath); err != nil {
+		return err
+	}
 	return rex.Inject(cmd.OutOrStdout(), initPath, agencDirpath, rex.NewConfigTool())
+}
+
+// requireRexBackend refuses inject unless terminalBackend is rex. Rex applies
+// its config bindings before the program in the tab sees the key, so under
+// the tmux backend they would swallow the same keys tmux is waiting for.
+func requireRexBackend(agencDirpath string) error {
+	backend, err := config.ReadTerminalBackend(agencDirpath)
+	if err != nil {
+		return err
+	}
+	if backend == config.TerminalBackendRex {
+		return nil
+	}
+	if backend == "" {
+		backend = config.TerminalBackendTmux
+	}
+	return stacktrace.NewError("terminalBackend is %q, so agenc rex inject would take keys such as Ctrl+Y away from tmux running inside Rex. Switch first: agenc config set terminalBackend rex, then agenc server stop, then run agenc rex inject again", backend)
+}
+
+// rexUninjectAdvice is the line to print after terminalBackend changes to
+// newBackend ("" for unset, which means tmux): when it is no longer rex and
+// AgenC's keybindings are still installed in Rex, they must be removed. It
+// is empty when nothing needs saying.
+func rexUninjectAdvice(agencDirpath, newBackend string) string {
+	if newBackend == config.TerminalBackendRex || !rex.Installed(agencDirpath) {
+		return ""
+	}
+	return "AgenC's keybindings are still installed in Rex and will take keys such as Ctrl+Y away from tmux running inside Rex. Run 'agenc rex uninject' to remove them."
 }
 
 // rexInjectPaths resolves the AgenC directory and the Rex init.lua.

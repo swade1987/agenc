@@ -116,7 +116,7 @@ Decisions
   - The split takes focus, because Rex has no copy mode to leave the mission pane in.
   - It pastes with `block.event` paste through the server. Runner-up: `rex send`, as the issue sketched. Rejected because it types newlines, and every line would submit to Claude.
 - **The agenc path and PATH are embedded as constants.** The server's PATH lacks Homebrew (probe 3).
-  - The agenc path is `exec.LookPath("agenc")`, keeping the symlink so a Homebrew upgrade does not break it. It falls back to `os.Executable()`.
+  - The agenc path is `os.Executable()`: the path of the binary that ran `agenc rex inject`, which for a Homebrew install is the stable symlink, so an upgrade does not break it.
   - PATH is the caller's `$PATH` at install time.
 - **Nothing rewrites `agenc.lua` in the background.**
   - `agenc rex inject` writes it. So do the five config commands that already call `tmux.RefreshKeybindings`, when AgenC's sentinel is present.

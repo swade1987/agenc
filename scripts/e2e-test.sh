@@ -618,6 +618,20 @@ run_test "rex dispatch -- noSuchCommand exits 1" \
     1 \
     "${agenc_test}" rex dispatch --block "${rex_no_block}" --session e2e -- noSuchCommand
 
+total=$((total + 1))
+printf "  %-50s " "rex dispatch error is one plain line, no stack frames..."
+rex_output=""
+rex_exit=0
+rex_output="$("${agenc_test}" rex dispatch --block "${rex_no_block}" --session e2e -- noSuchCommand 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -eq 1 ] && [ "${rex_output}" = 'unknown palette command "noSuchCommand"' ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected 1 with the plain unknown-command line)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
 run_test "rex dispatch -- --help is a command name, not a flag" \
     1 \
     "${agenc_test}" rex dispatch --block "${rex_no_block}" -- --help
@@ -681,6 +695,25 @@ printf -- '-- e2e user line\n' > "${rex_init_filepath}"
 cp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
 
 total=$((total + 1))
+printf "  %-50s " "rex inject refuses under the default tmux backend..."
+rex_output=""
+rex_exit=0
+rex_output="$(env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -eq 1 ] && text_matches "${rex_output}" -F -- "agenc config set terminalBackend rex" \
+    && cmp -s "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected 1 naming the fix and no write)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
+run_test "config set terminalBackend rex for the rex inject tests" \
+    0 \
+    "${agenc_test}" config set terminalBackend rex
+
+total=$((total + 1))
 printf "  %-50s " "rex inject without REX_CONFIG is refused..."
 rex_output=""
 rex_exit=0
@@ -721,6 +754,18 @@ run_test_output_lacks "rex inject never reloads Rex under the test env" \
     "Reloaded the Rex config" \
     env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject
 
+run_test_output_contains "leaving the rex backend with keybindings installed says to uninject" \
+    "agenc rex uninject" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" config set terminalBackend tmux
+
+run_test_output_contains "unsetting the backend with keybindings installed says to uninject" \
+    "agenc rex uninject" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" config unset terminalBackend
+
+run_test "config set terminalBackend rex again" \
+    0 \
+    "${agenc_test}" config set terminalBackend rex
+
 run_test_output_contains "rex uninject removes the block" \
     "Removed the AgenC block from" \
     env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex uninject
@@ -745,6 +790,10 @@ run_test_output_contains "the refused agenc.lua is untouched" \
 run_test "the refused inject left init.lua untouched" \
     0 \
     cmp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
+
+run_test "config unset terminalBackend after the rex inject tests" \
+    0 \
+    "${agenc_test}" config unset terminalBackend
 
 rm -rf "${rex_cfg_dirpath}" "${test_env_dirpath}/rex-init.before" "${test_env_dirpath}/rex-init.first" "${test_env_dirpath}/rex-lua.first"
 
@@ -3388,6 +3437,9 @@ run_test_output_has_no_ansi "rex palette-items emits no ANSI" \
 # it again, so each pattern proves the command did its real work.
 rex_ansi_init_filepath="${test_env_dirpath}/rex-ansi/init.lua"
 rm -rf "${test_env_dirpath}/rex-ansi"
+run_test "config set terminalBackend rex for the ANSI checks" \
+    0 \
+    "${agenc_test}" config set terminalBackend rex
 run_test_output_has_no_ansi "rex inject emits no ANSI" \
     "Created .*/rex-ansi/init.lua holding only the AgenC block" \
     env REX_CONFIG="${rex_ansi_init_filepath}" "${agenc_test}" rex inject
@@ -3395,6 +3447,9 @@ run_test_output_has_no_ansi "rex inject emits no ANSI" \
 run_test_output_has_no_ansi "rex uninject emits no ANSI" \
     "Deleted .*/rex-ansi/init.lua" \
     env REX_CONFIG="${rex_ansi_init_filepath}" "${agenc_test}" rex uninject
+run_test "config unset terminalBackend after the ANSI checks" \
+    0 \
+    "${agenc_test}" config unset terminalBackend
 rm -rf "${test_env_dirpath}/rex-ansi"
 
 if [ -n "${model_short_id}" ]; then
