@@ -73,7 +73,31 @@ server_running() {
     [ -n "${p}" ] && kill -0 "${p}" 2>/dev/null
 }
 
-rexc() { rex --autostart=false "$@"; }
+# bounded SECONDS CMD...: runs CMD, killed by SIGALRM after SECONDS (stock
+# macOS has no timeout(1); an alarm survives exec). A cut-off call exits 142
+# and is recorded in the timeouts file, and every recorded timeout is a FAIL
+# in the summary, so a stalled step can never pass. Only real programs can be
+# bounded; shell functions are bounded through the calls they make.
+bounded() {
+    local secs="${1}" rc; shift
+    perl -e '$s = shift @ARGV; alarm $s; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n"' "${secs}" "$@"
+    rc=$?
+    if [ "${rc}" -eq 142 ]; then
+        printf 'timed out after %ss: %s\n' "${secs}" "$*" >> "${timeouts_filepath:-/dev/null}"
+    fi
+    return "${rc}"
+}
+# report_timeouts FILE: one FAIL line per timeout recorded in FILE.
+report_timeouts() {
+    local line
+    [ -s "${1}" ] || return 0
+    while IFS= read -r line; do fail "${line}"; done < "${1}"
+}
+
+rexc() { bounded 30 rex --autostart=false "$@"; }
+# agenct runs the test-env CLI with a bound. Server starts and mission
+# commands can take a while; none legitimately needs a minute.
+agenct() { bounded 60 "${agenc_test}" "$@"; }
 
 session_id_for_label() {
     rexc ls --json | jq -r --arg l "${1}" '.sessions[] | select(.label == $l) | .session_id'
@@ -101,7 +125,7 @@ prefix_is() { [ "$(status_prefix "${1}" "${2}")" = "${3}" ]; }
 # call. The payload goes on stdin; the wrapper reads it only for Notification
 # and StopFailure, and only when hook_event_name matches the event.
 hook() {
-    printf '%s' "${2:-}" | "${agenc_test}" mission send claude-update "${mission_id}" "${1}"
+    printf '%s' "${2:-}" | agenct mission send claude-update "${mission_id}" "${1}"
 }
 
 db_filepath="_test-env/database.sqlite"
@@ -113,7 +137,7 @@ wrapper_pid() { cat "_test-env/missions/${1}/pid" 2>/dev/null; }
 # the exit status is CMD's.
 in_caller() {
     local out="${work_dirpath}/${1}.out"
-    rexc run -s "${caller_id}" -c "${repo_dirpath}" --focus=false --wait --json -- \
+    bounded 120 rex --autostart=false run -s "${caller_id}" -c "${repo_dirpath}" --focus=false --wait --json -- \
         sh -c "{ ${2}; } > '${out}' 2>&1" >/dev/null
 }
 
@@ -157,6 +181,33 @@ work_dirpath="$(mktemp -d "${TMPDIR:-/tmp}/rex-smoke.XXXXXX")"
 mission_id=""
 mission2_id=""
 caller_id=""
+timeouts_filepath="${work_dirpath}/timeouts"
+: > "${timeouts_filepath}"
+# Whole-run watchdog, behind the per-call bounds: on expiry it sends TERM to
+# this script, whose TERM trap exits through the EXIT trap so cleanup runs,
+# then TERMs the script's children so a foreground call it is waiting on
+# returns. REX_SMOKE_DEADLINE (seconds) overrides it.
+smoke_deadline="${REX_SMOKE_DEADLINE:-900}"
+perl -e '($p, $s) = @ARGV; sleep $s; kill "TERM", $p; exec "pkill", "-TERM", "-P", $p' "$$" "${smoke_deadline}" &
+watchdog_pid=$!
+on_watchdog() {
+    trap - TERM
+    fail "the smoke ran past its ${smoke_deadline}s watchdog"
+    report_timeouts "${timeouts_filepath}"
+    echo "rex-smoke: ${passed} passed, ${failed} failed"
+    exit 1
+}
+trap on_watchdog TERM
+
+# Self-test of the bound: a stalled call is cut off, recorded, and reported
+# as a FAIL. It writes to its own file, so the real run's tally is untouched.
+selftest_filepath="${work_dirpath}/selftest-timeouts"
+timeouts_filepath="${selftest_filepath}" bounded 1 sleep 30
+check_eq "self-test: a stalled call is cut off at its bound (exit 142)" "$?" "142"
+check "self-test: the cut-off is recorded with its command" text_has "$(cat "${selftest_filepath}")" '^timed out after 1s: sleep 30$'
+selftest_report="$(passed=0; failed=0; report_timeouts "${selftest_filepath}"; echo "failed=${failed}")"
+check "self-test: a recorded timeout is reported as FAIL" text_has "${selftest_report}" '^FAIL: timed out after 1s: sleep 30$'
+check "self-test: a recorded timeout counts as a failure" text_has "${selftest_report}" '^failed=1$'
 
 echo "Namespace: ${ns} (caller '${caller_label}', pool '${pool_label}')"
 echo "--- rex ls before ---"
@@ -164,20 +215,27 @@ rexc ls
 
 cleanup() {
     echo "--- Cleanup ---"
+    # The summary has already counted the run's timeouts.
+    timeouts_filepath="${timeouts_filepath}.cleanup"
     local m
     for m in "${mission_id}" "${mission2_id}"; do
-        [ -n "${m}" ] && { "${agenc_test}" mission stop "${m}" >/dev/null 2>&1 || true; }
+        [ -n "${m}" ] && { agenct mission stop "${m}" >/dev/null 2>&1 || true; }
     done
     # Side Draft deliberately keeps its draft file; this run's mission is new,
     # so the files named after its short ID are ours to remove.
     if [ -n "${short2:-}" ]; then rm -f "${TMPDIR:-/tmp}"/agenc-draft-"${short2}"-*.md; fi
-    "${agenc_test}" server stop >/dev/null 2>&1 || true
+    agenct server stop >/dev/null 2>&1 || true
     local label id
     for label in "${caller_label}" "${pool_label}"; do
         for id in $(session_id_for_label "${label}"); do
             rexc kill "${id}" >/dev/null && echo "killed Rex session ${label} (${id})"
         done
     done
+    kill "${watchdog_pid}" 2>/dev/null
+    # Timeouts in cleanup itself come after the summary; still show them.
+    local before_cleanup="${failed}"
+    report_timeouts "${timeouts_filepath}.cleanup"
+    [ "${failed}" -eq "${before_cleanup}" ] || echo "rex-smoke: cleanup had $((failed - before_cleanup)) timeouts"
     rm -rf "${work_dirpath}"
     echo "--- rex ls after ---"
     rexc ls
@@ -192,12 +250,12 @@ for label in "${caller_label}" "${pool_label}"; do
 done
 
 # The server reads terminalBackend at start, so stop it before switching.
-"${agenc_test}" server stop >/dev/null 2>&1 || true
-"${agenc_test}" config set terminalBackend rex >/dev/null
+agenct server stop >/dev/null 2>&1 || true
+agenct config set terminalBackend rex >/dev/null
 log_filepath="_test-env/server/server.log"
 run_log_start="$(cat "${log_filepath}" 2>/dev/null | wc -l | tr -d ' ')"
-"${agenc_test}" server start >/dev/null
-check_eq "test env uses the rex backend" "$("${agenc_test}" config get terminalBackend)" "rex"
+agenct server start >/dev/null
+check_eq "test env uses the rex backend" "$(agenct config get terminalBackend)" "rex"
 
 # ---------------------------------------------------------------------------
 # 1. Caller session
@@ -321,7 +379,7 @@ check_eq_nonempty "new block's child PID is the new wrapper PID" "$(block_pid "$
 # 6b. Server restart: pane reconciliation matches the wrapper PID under Rex
 # ---------------------------------------------------------------------------
 echo "--- 6b. Server restart reconciles the pane ---"
-"${agenc_test}" server stop >/dev/null
+agenct server stop >/dev/null
 check "server stopped" not server_running
 # The server log is appended to, so the lines past this count are the
 # restarted server's. A heartbeat also writes the stored pane (the wrapper
@@ -337,7 +395,7 @@ pre_restart_log="$(sed -n "$((run_log_start + 1)),${log_lines_before}p" "${log_f
 check "pre-restart log has this run's reconcile line with 0 matches" text_has "${pre_restart_log}" 'Pane reconciliation: matched 0 missions to pool panes'
 check "pre-restart log has no reconcile line with a match" not text_has "${pre_restart_log}" 'Pane reconciliation: matched [1-9][0-9]* missions to pool panes'
 # Any server command auto-starts the server.
-"${agenc_test}" mission ls >/dev/null
+agenct mission ls >/dev/null
 check "server auto-started" server_running
 new_log() { tail -n +"$((log_lines_before + 1))" "${log_filepath}"; }
 reconcile_matched() { text_has "$(new_log)" 'Pane reconciliation: matched [1-9][0-9]* missions to pool panes'; }
@@ -352,11 +410,11 @@ echo "--- 6c. Status survives a server restart ---"
 # Baseline: the reloaded wrapper starts idle, so the change to 🟡 below is new.
 wait_until 15 prefix_is "${caller_id}" "${window_id}" "🟢"
 check_eq "before the restart the tab starts with 🟢" "$(status_prefix "${caller_id}" "${window_id}")" "🟢"
-"${agenc_test}" server stop >/dev/null
+agenct server stop >/dev/null
 check "server stopped for the status restart" not server_running
 # The wrapper's status-changed notify fails here, with no server to take it.
 hook UserPromptSubmit
-"${agenc_test}" mission ls >/dev/null
+agenct mission ls >/dev/null
 check "server auto-started after the status change" server_running
 # 25 s: two 10 s heartbeat ticks, on which the wrapper retries the send.
 wait_until 25 prefix_is "${caller_id}" "${window_id}" "🟡"
@@ -452,12 +510,22 @@ rex_config_filepath="${test_env_dirpath}/rex/init.lua"
 agenc_lua_filepath="${test_env_dirpath}/rex/agenc.lua"
 keymap_generation() { rexc keymap --json | jq -r '.config.generation'; }
 generation_before="$(keymap_generation)"
-inject_out="$(REX_CONFIG="${rex_config_filepath}" "${agenc_test}" rex inject 2>&1)"
+inject_out="$(REX_CONFIG="${rex_config_filepath}" agenct rex inject 2>&1)"
 check_eq "rex inject into the test env exits 0" "$?" "0"
 check "inject wrote agenc.lua in the test env" text_has "${inject_out}" "${agenc_lua_filepath}"
 check "inject did not reload Rex" text_has "${inject_out}" '^Did not reload Rex: AGENC_TEST_ENV is set'
 check_eq_nonempty "the Rex server's config generation is unchanged" "$(keymap_generation)" "${generation_before}"
-check "rex keymap shows no AgenC binding" not text_has "$(rexc keymap --json | jq -r '.bindings[].source')" 'agenc\.lua'
+# agenc_binding_count JSON: how many of a keymap's bindings come from
+# agenc.lua. It fails, printing nothing, unless .bindings is an array, so a
+# missing or renamed field cannot read as "no AgenC binding".
+agenc_binding_count() {
+    printf '%s' "${1}" | jq -r 'if (.bindings | type) == "array"
+        then [.bindings[] | select((.source // "") | startswith("agenc.lua"))] | length
+        else error("keymap has no bindings array") end' 2>/dev/null
+}
+check_eq "control: the probe counts a binding from agenc.lua" "$(agenc_binding_count '{"bindings":[{"source":"agenc.lua:110"},{"source":"init.lua:3"}]}')" "1"
+check_eq "control: the probe gives nothing without a bindings array" "$(agenc_binding_count '{"config":{}}')" ""
+check_eq "rex keymap shows no AgenC binding" "$(agenc_binding_count "$(rexc keymap --json)")" "0"
 check_out="$(rexc config check "${agenc_lua_filepath}" --json)"
 check_eq "rex config check on agenc.lua exits 0" "$?" "0"
 check_eq "rex config check reports no diagnostics" "$(printf '%s' "${check_out}" | jq '.diagnostics | length')" "0"
@@ -467,7 +535,7 @@ check_eq "both actions' source is agenc.lua" "$(printf '%s' "${check_out}" | jq 
 mkdir -p "${work_dirpath}/broken"
 { cat "${agenc_lua_filepath}"; echo '"'; } > "${work_dirpath}/broken/agenc.lua"
 broken_out="$(rexc config check "${work_dirpath}/broken/agenc.lua" --json 2>/dev/null)"
-check_ne "rex config check fails on a broken copy" "$?" "0"
+check_eq "rex config check fails on a broken copy (exit 1)" "$?" "1"
 check "the broken copy's diagnostic is an error" text_has "$(printf '%s' "${broken_out}" | jq -r '.diagnostics[].severity')" '^error$'
 
 # ---------------------------------------------------------------------------
@@ -475,8 +543,8 @@ check "the broken copy's diagnostic is an error" text_has "$(printf '%s' "${brok
 # ---------------------------------------------------------------------------
 echo "--- 7b. Keybinding actions ---"
 # The server's PATH is what the mission's wrapper finds claude on.
-"${agenc_test}" server stop >/dev/null
-PATH="${fakebin_dirpath}:${PATH}" "${agenc_test}" server start >/dev/null
+agenct server stop >/dev/null
+PATH="${fakebin_dirpath}:${PATH}" agenct server start >/dev/null
 check "server restarted with the stand-in claude" server_running
 in_caller new2 "${agenc_test} mission new --blank"
 check_eq "second mission new exits 0" "$?" "0"
@@ -583,7 +651,7 @@ check "detachMission took the mission's window out of the caller" not window_in_
 
 # From a block with no mission, a mission key fails and says why.
 rex_do no_mission sideShell "${caller_shell_block}"
-check_ne "sideShell from a plain shell exits non-zero" "$?" "0"
+check_eq "sideShell from a plain shell exits 1" "$?" "1"
 check "its stderr says there is no mission" text_has "$(cat "${work_dirpath}/no_mission.err")" 'No AgenC mission in this pane'
 
 # ---------------------------------------------------------------------------
@@ -592,17 +660,18 @@ check "its stderr says there is no mission" text_has "$(cat "${work_dirpath}/no_
 echo "--- 7c. send-keys ---"
 cr_lines() { capture "${pane2}" | grep -cxE '<0d> *'; }
 crs_before="$(cr_lines)"
-"${agenc_test}" mission send-keys "${short2}" C-m >/dev/null
+agenct mission send-keys "${short2}" C-m >/dev/null
 check_eq "send-keys C-m exits 0" "$?" "0"
 one_more_cr() { [ "$(cr_lines)" -eq $((crs_before + 1)) ]; }
 wait_until 5 one_more_cr
 check "C-m reached the block as one \\r" one_more_cr
 capture_before="$(capture "${pane2}")"
-"${agenc_test}" mission send-keys "${short2}" "C-'" >/dev/null 2>&1
-check_ne "send-keys C-' exits non-zero" "$?" "0"
+agenct mission send-keys "${short2}" "C-'" >/dev/null 2>&1
+check_eq "send-keys C-' exits 1" "$?" "1"
 sleep 1
 check_eq "C-' sent nothing (the capture is unchanged)" "$(capture "${pane2}")" "${capture_before}"
 
+report_timeouts "${timeouts_filepath}"
 echo ""
 echo "rex-smoke: ${passed} passed, ${failed} failed"
 [ "${failed}" -eq 0 ]
