@@ -179,7 +179,7 @@ func (d rexDispatcher) run(name string, entry config.ResolvedPaletteCommand, pla
 		if session == "" {
 			return fmt.Errorf("palette command %q needs the calling Rex session (--%s)", name, rexSessionFlagName)
 		}
-		return d.runner.NewTab(session, cwd, env)
+		return d.runner.NewTab(session, cwd, rexInteractiveEnv(env))
 	}
 
 	if block == "" {
@@ -189,7 +189,7 @@ func (d rexDispatcher) run(name string, entry config.ResolvedPaletteCommand, pla
 	case rex.PlanLayer:
 		return d.runner.OpenLayer(block, argv, env, plan.W, plan.H)
 	case rex.PlanSplitShell:
-		return d.runner.Split(block, cwd, nil, env)
+		return d.runner.Split(block, cwd, nil, rexInteractiveEnv(env))
 	case rex.PlanSplitArgv:
 		return d.runner.Split(block, cwd, argv, env)
 	}
@@ -270,6 +270,24 @@ func rexDispatchEnv(agencDirpath, block, missionUUID, path string) map[string]st
 		}
 	}
 	return env
+}
+
+// rexInteractiveEnvVars are the only variables an interactive shell (a split
+// or tab running the user's shell) receives. The caller's pane, block and
+// mission stay out: in that shell, `agenc mission rename` with no argument
+// would otherwise act on the calling mission, and tmux's split-window never
+// carried them either. Rex gives the new block its own REX_BLOCK.
+var rexInteractiveEnvVars = []string{"PATH", "AGENC_DIRPATH", config.TestEnvVar}
+
+// rexInteractiveEnv is env cut down to rexInteractiveEnvVars.
+func rexInteractiveEnv(env map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, k := range rexInteractiveEnvVars {
+		if v, ok := env[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 // rexChildEnviron is base without rexDroppedEnvVars and without any key env

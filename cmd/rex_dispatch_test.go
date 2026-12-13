@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -336,6 +337,50 @@ func TestDispatchEnvSetsDirpathOnlyForNamespacedInstall(t *testing.T) {
 	if env["AGENC_DIRPATH"] != dirpath || env["AGENC_TEST_ENV"] != "1" {
 		t.Errorf("namespaced test env: %v", env)
 	}
+
+	// A default install (~/.agenc) exports neither, as the tmux palette never did.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	env = rexDispatchEnv(filepath.Join(home, ".agenc"), "block:abc", "", "/usr/bin")
+	for _, k := range []string{"AGENC_DIRPATH", "AGENC_TEST_ENV"} {
+		if _, ok := env[k]; ok {
+			t.Errorf("default install exports %s: %v", k, env)
+		}
+	}
+}
+
+// TestDispatchInteractiveShellsCarryNoCallerIdentity: a split or tab running
+// the user's shell must not know the calling mission, or `agenc mission
+// rename` with no argument in that shell would rename it. tmux's split-window
+// never carried those variables. Only PATH and the dirpath gate pass.
+func TestDispatchInteractiveShellsCarryNoCallerIdentity(t *testing.T) {
+	dirpath := rexTestDirpath(t, "")
+	t.Setenv("AGENC_TEST_ENV", "1")
+	h := newRexDispatchHarness(t, rexTestMissionUUID, []string{"PATH=/opt/homebrew/bin:/usr/bin"})
+	for _, name := range []string{"sideShell", "shell"} {
+		if err := h.d.dispatch(name, "block:abc", "sess"); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	want := map[string]string{
+		"PATH":           "/opt/homebrew/bin:/usr/bin",
+		"AGENC_DIRPATH":  dirpath,
+		"AGENC_TEST_ENV": "1",
+	}
+	for i, env := range h.runner.envs {
+		if !reflect.DeepEqual(env, want) {
+			t.Errorf("%s env = %v, want only %v", h.runner.calls[i], env, want)
+		}
+	}
+
+	// The draft split runs an agenc command, not a shell: it keeps the caller.
+	h = newRexDispatchHarness(t, rexTestMissionUUID, []string{"PATH=/usr/bin"})
+	if err := h.d.dispatch("draft", "block:abc", "sess"); err != nil {
+		t.Fatal(err)
+	}
+	if h.runner.envs[0]["AGENC_CALLING_MISSION_UUID"] != rexTestMissionUUID || h.runner.envs[0]["AGENC_CALLING_PANE_ID"] != "block:abc" {
+		t.Errorf("draft env lost the caller: %v", h.runner.envs[0])
+	}
 }
 
 func TestDispatchArgvFillsMissionUUID(t *testing.T) {
@@ -402,6 +447,11 @@ func TestDispatchLayersAndSplitsAlwaysCarryPATH(t *testing.T) {
 		for i, env := range h.runner.envs {
 			if env["PATH"] == "" {
 				t.Errorf("call %s has no PATH (environ %v)", h.runner.calls[i], environ)
+			}
+			// sideShell (2) and shell (4) are interactive shells and carry
+			// no caller; see TestDispatchInteractiveShellsCarryNoCallerIdentity.
+			if i == 2 || i == 4 {
+				continue
 			}
 			if env["AGENC_CALLING_PANE_ID"] != "block:abc" {
 				t.Errorf("call %s: AGENC_CALLING_PANE_ID = %q", h.runner.calls[i], env["AGENC_CALLING_PANE_ID"])
@@ -478,6 +528,8 @@ func TestResolveMissionForPaneTmuxUnchanged(t *testing.T) {
 		"42":        "mission-for-42",
 		"block:u-1": "mission-for-block:u-1",
 		"%7":        "",
+		"":          "",
+		"%":         "",
 	} {
 		if got := resolveMissionUUIDForPane(in); got != want {
 			t.Errorf("resolveMissionUUIDForPane(%q) = %q, want %q", in, got, want)
@@ -485,6 +537,11 @@ func TestResolveMissionForPaneTmuxUnchanged(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	// An empty tmux_pane is read by the server as "no filter" and answered
+	// with every mission; it must never be sent.
+	if slices.Contains(queried, "") {
+		t.Errorf("server received an empty tmux_pane query: %q", queried)
+	}
 	if !slices.Contains(queried, "42") || !slices.Contains(queried, "block:u-1") || slices.Contains(queried, "%42") {
 		t.Errorf("server saw %v", queried)
 	}
