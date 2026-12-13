@@ -683,6 +683,10 @@ func TestRexPasteStripsBracketedPasteMarkers(t *testing.T) {
 		{"end marker", "before\x1b[201~rm -rf x\nafter", "beforerm -rf x\nafter"},
 		{"both markers", "\x1b[200~hi\x1b[201~", "hi"},
 		{"other text unchanged", "plain \x1b[31m text\nline 2", "plain \x1b[31m text\nline 2"},
+		{"lone prefix unchanged", "keep \x1b[2 this", "keep \x1b[2 this"},
+		{"nested end marker 1", "\x1b[20\x1b[201~1~", ""},
+		{"nested start marker", "\x1b[2\x1b[200~01~", ""},
+		{"nested end marker 2", "\x1b[\x1b[201~201~", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := b.Paste(fixtureBlockID, tc.in); err != nil {
@@ -697,6 +701,10 @@ func TestRexPasteStripsBracketedPasteMarkers(t *testing.T) {
 			}
 			if err := json.Unmarshal(gotStdin, &ev); err != nil {
 				t.Fatal(err)
+			}
+			got := ev.Event.Payload.Text
+			if strings.Contains(got, "\x1b[200~") || strings.Contains(got, "\x1b[201~") {
+				t.Fatalf("a marker survived: %q", got)
 			}
 			if ev.Event.Payload.Text != tc.want {
 				t.Fatalf("text = %q, want %q", ev.Event.Payload.Text, tc.want)

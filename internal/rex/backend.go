@@ -614,15 +614,23 @@ func IsBlockID(paneID string) bool { return strings.HasPrefix(paneID, "block:") 
 // API's block.event with a paste event. Rex wraps the text in the bracketed
 // paste markers itself when the program in the block has asked for them (mode
 // 2004; measured: ESC[200~ ... ESC[201~ reached a program that had enabled it,
-// newlines intact). Rex also turns ESC and NUL in the text into spaces, so an
-// embedded end marker cannot close the paste early; Paste additionally strips
-// the two markers itself so that does not depend on Rex. The text travels as JSON on stdin, never in argv or
-// a shell string, so quotes, newlines and a leading dash are inert.
+// newlines intact). Rex is also observed to turn ESC and NUL in the text into
+// spaces (observed live in review on 2026-12-13). Paste does not rely on that:
+// it removes the two markers itself, repeatedly, until none remains, so text
+// that joins into a marker once another is cut out cannot survive either. The
+// text travels as JSON on stdin, never in argv or a shell string, so quotes,
+// newlines and a leading dash are inert.
 func (b *Backend) Paste(paneID, text string) error {
 	if !IsBlockID(paneID) {
 		return fmt.Errorf("%q is not a Rex block ID", paneID)
 	}
-	text = bracketedPasteMarkers.Replace(text)
+	for {
+		stripped := bracketedPasteMarkers.Replace(text)
+		if stripped == text {
+			break
+		}
+		text = stripped // each pass removes at least 6 bytes, so this ends
+	}
 	type payload struct {
 		Text string `json:"text"`
 	}
