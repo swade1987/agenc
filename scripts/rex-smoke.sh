@@ -683,6 +683,29 @@ palette_do() {
     bounded 60 rex --autostart=false do "${agenc_lua_filepath}" --action agenc_palette -s "$(block_session "${pane2}")" -b "${pane2}" \
         >/dev/null 2>"${work_dirpath}/palette_do.err"
 }
+# Probe: what does rex.ui.pick answer here? A prompt-capable app would take
+# the pick, and the fallback would never run.
+cat > "${work_dirpath}/pick-probe.lua" <<'LUA'
+rex.action{
+  name = "pick_probe",
+  title = "pick probe",
+  run = function(ctx, args)
+    local choice, why = rex.ui.pick{title = "probe", items = {{id = "a", title = "a"}}, timeout = 3}
+    error("PICKWHY=" .. tostring(why or "answered"), 0)
+  end,
+}
+LUA
+bounded 30 rex --autostart=false do "${work_dirpath}/pick-probe.lua" --action pick_probe -s "$(block_session "${pane2}")" -b "${pane2}" \
+    >/dev/null 2>"${work_dirpath}/pick_probe.err"
+pick_why="$(sed -n 's/.*PICKWHY=\([a-z_]*\).*/\1/p' "${work_dirpath}/pick_probe.err" | head -1)"
+check_ne "the rex.ui.pick probe ran and answered a reason" "${pick_why}" ""
+if [ "${pick_why}" != "unsupported" ] && [ "${pick_why}" != "no_client" ]; then
+    echo "SKIP: 7d: rex.ui.pick answered '${pick_why}', so a connected Rex app can show prompts and takes the pick before the fallback"
+    pick_fallback_applies=0
+else
+    pick_fallback_applies=1
+fi
+if [ "${pick_fallback_applies}" -eq 1 ]; then
 before="$(window_blocks "${window2}")"
 palette_do
 palette_status="$?"
@@ -721,12 +744,15 @@ check_eq "agenc_palette exits 0 the second time" "$?" "0"
 wait_until 10 has_floating "${window2}"
 palette_layer="$(floating_block "${window2}")"
 wait_until 10 palette_shows
+check "the second layer opened" has_floating "${window2}"
+check "the second layer lists Side Shell" palette_shows
 rexc send-key -b "${palette_layer}" escape >/dev/null
 wait_until 10 not has_floating "${window2}"
 check "escape closes the palette layer" not has_floating "${window2}"
 sleep 1
 check_eq "escape added no block" "$(window_blocks "${window2}")" "${before}"
 if has_floating "${window2}"; then rexc block close "$(floating_block "${window2}")" >/dev/null 2>&1; fi
+fi
 
 report_timeouts "${timeouts_filepath}"
 echo ""

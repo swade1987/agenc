@@ -114,9 +114,7 @@ func renderRexPaletteItems(callingMissionUUID string, unread int) ([]byte, error
 	for _, entry := range entries {
 		item := rexPaletteItem{ID: entry.Name, Title: entry.Title, Subtitle: entry.Description}
 		if entry.TmuxKeybinding != "" {
-			if key, err := rex.BindingKey(entry.TmuxKeybinding); err == nil {
-				item.Detail = key
-			}
+			item.Detail = rexKeySuffix(entry)
 		}
 		result.Items = append(result.Items, item)
 	}
