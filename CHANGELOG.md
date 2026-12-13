@@ -36,8 +36,6 @@ claudeArgs:
   - opus
 ```
 
-For one repo, `agenc config repoConfig set owner/repo --claude-args "--model,opus"` replaces `--default-model opus`.
-
 ### AgenC now installs from `swade1987/tap`
 
 *Shipped in v0.16.0.*
