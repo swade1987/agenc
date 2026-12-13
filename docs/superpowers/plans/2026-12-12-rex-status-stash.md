@@ -58,7 +58,7 @@ Decisions
 
   - The colours match what Steve verified on the iPhone ("🔴 …", "🟡 …").
   - Idle gets 🟢 rather than nothing. On the phone, "finished, your move" is the state a user scans for most, and a blank prefix would look the same as a stopped mission or an unknown state. The runner-up was a blank prefix on idle, which mirrors tmux's colour reset. I rejected it because it makes those two cases look the same. It is a close call, and the choice is one constant, so it is easy to reverse.
-- **Title shape:** `<status>  <repo emoji>  <title>`. The status prefix is added after the existing 30-rune truncation, so a long title can never push it off the tab. For example: `🔴  🦀  fix the login bug`.
+- **Title shape:** `<status>  <repo emoji>  <title>`. The status prefix is added after the existing 30-rune truncation, so a long title can never push it off the tab. For example: `🔴  🦀 fix the login bug`.
 - **Which backends show status:** a new `Backend` method, `TitleCarriesStatus() bool`. It returns false for tmux and true for Rex, and the `Fake` lets tests choose. This is preferred over comparing `Name()` with `"rex"` because the fake can exercise both paths.
 
 Not in this milestone
