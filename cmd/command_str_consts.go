@@ -27,6 +27,7 @@ const (
 	feedbackCmdStr = "feedback"
 	sessionCmdStr  = "session"
 	stashCmdStr    = "stash"
+	rexCmdStr      = "rex"
 
 	notificationCmdStr = "notification"
 	showCmdStr         = "show"
@@ -57,6 +58,10 @@ const (
 	uninjectCmdStr       = "uninject"
 	paletteCmdStr        = "palette"
 	resolveMissionCmdStr = "resolve-mission"
+
+	// Rex subcommands
+	paletteItemsCmdStr = "palette-items"
+	dispatchCmdStr     = "dispatch"
 
 	// Mission subcommands
 	newCmdStr          = "new"
@@ -109,6 +114,10 @@ const (
 	adjutantFlagName = "adjutant"
 	noFocusFlagName  = "no-focus"
 	envFlagName      = "env"
+
+	// rex palette-items / rex dispatch flags
+	rexBlockFlagName   = "block"
+	rexSessionFlagName = "session"
 
 	// mission reload flags
 	asyncFlagName = "async"

@@ -590,6 +590,84 @@ run_test "paletteCommand ls does not bind newMission to C-n" \
     bash -c "'${agenc_test}' config paletteCommand ls | grep -E 'newMission.*C-n'"
 
 echo ""
+echo "--- Rex palette-items and dispatch ---"
+
+# The generated agenc.lua calls both commands as
+#   agenc rex SUB [--block B] [--session S] -- [NAME]
+# so every call below uses that shape, trailing "--" included. No block here
+# belongs to a mission, so mission-scoped commands are hidden and refused.
+rex_no_block="block:00000000-0000-0000-0000-000000000000"
+
+run_test_output_contains "rex palette-items lists showNotifications" \
+    '"id":"showNotifications"' \
+    "${agenc_test}" rex palette-items --
+
+run_test_output_contains "rex palette-items with a block and session" \
+    '"id":"showNotifications"' \
+    "${agenc_test}" rex palette-items --block "${rex_no_block}" --session e2e --
+
+run_test_output_lacks "rex palette-items hides detachMission outside a mission" \
+    'detachMission' \
+    "${agenc_test}" rex palette-items --block "${rex_no_block}" --session e2e --
+
+run_test_output_lacks "rex palette-items omits exitTmux" \
+    'exitTmux' \
+    "${agenc_test}" rex palette-items --
+
+run_test "rex dispatch -- noSuchCommand exits 1" \
+    1 \
+    "${agenc_test}" rex dispatch --block "${rex_no_block}" --session e2e -- noSuchCommand
+
+run_test "rex dispatch -- --help is a command name, not a flag" \
+    1 \
+    "${agenc_test}" rex dispatch --block "${rex_no_block}" -- --help
+
+total=$((total + 1))
+printf "  %-50s " "rex dispatch of a mission command outside one exits 3..."
+rex_output=""
+rex_exit=0
+rex_output="$("${agenc_test}" rex dispatch --block "${rex_no_block}" --session e2e -- detachMission 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -eq 3 ] && text_matches "${rex_output}" -F -- "No AgenC mission in this pane"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected 3 with the no-mission message)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
+# A custom command runs as sh -c, detached, with the caller in its env and
+# tmux's variables dropped. It writes what it saw; dispatch returns before it
+# finishes, so poll for the file.
+rex_probe_filepath="${test_env_dirpath}/rex-dispatch-probe.txt"
+rm -f "${rex_probe_filepath}"
+run_test "config paletteCommand add creates the dispatch probe" \
+    0 \
+    "${agenc_test}" config paletteCommand add rexDispatchProbe --title "Rex dispatch probe" \
+    --command "sleep 1; printf '%s|%s|%s' \"\$REX_BLOCK\" \"\$AGENC_CALLING_PANE_ID\" \"\${TMUX:-none}\" > '${rex_probe_filepath}'"
+
+run_test "rex dispatch starts a custom command and returns" \
+    0 \
+    "${agenc_test}" rex dispatch --block "${rex_no_block}" --session e2e -- rexDispatchProbe
+
+total=$((total + 1))
+printf "  %-50s " "the dispatched command saw the caller, not tmux..."
+rex_deadline=$((SECONDS + 15))
+while [ ! -s "${rex_probe_filepath}" ] && [ "${SECONDS}" -lt "${rex_deadline}" ]; do
+    sleep 1
+done
+rex_probe="$(cat "${rex_probe_filepath}" 2>/dev/null || true)"
+if [ "${rex_probe}" = "${rex_no_block}|${rex_no_block}|none" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (probe wrote '${rex_probe}')"
+    failed=$((failed + 1))
+fi
+"${agenc_test}" config paletteCommand rm rexDispatchProbe >/dev/null 2>&1 || true
+rm -f "${rex_probe_filepath}"
+
+echo ""
 echo "--- Sleep mode (requires server) ---"
 run_test_output_contains "sleep ls shows empty initially" \
     "No sleep windows configured" \
@@ -3201,6 +3279,12 @@ run_test_output_has_no_ansi "notification ls emits no ANSI" \
 run_test_output_has_no_ansi "config repoConfig ls emits no ANSI" \
     "[a-z0-9._-]+/[a-z0-9._-]+" \
     "${agenc_test}" config repoConfig ls
+
+# JSON for Rex's native picker: every title passes through encoding/json, so
+# even a title holding ESC reaches stdout as \u001b, never a raw escape.
+run_test_output_has_no_ansi "rex palette-items emits no ANSI" \
+    '"id":"showNotifications"' \
+    "${agenc_test}" rex palette-items --
 
 if [ -n "${model_short_id}" ]; then
     run_test_output_has_no_ansi "mission inspect emits no ANSI" \

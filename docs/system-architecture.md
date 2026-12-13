@@ -397,6 +397,9 @@ Directory Structure
 │   ├── session.go                # `session` command group
 │   ├── session_print.go          # `session print` — print raw JSONL transcript for a session
 │   ├── mission_print.go          # `mission print` — print JSONL for a mission's current session
+│   ├── rex.go                    # `rex` command group (Rex integration)
+│   ├── rex_palette_items.go      # hidden `rex palette-items` — the palette as JSON for Rex's native picker
+│   ├── rex_dispatch.go           # hidden `rex dispatch` — run one palette command under Rex (the run-shell counterpart)
 │   ├── gendocs/                  # Build-time CLI doc generator
 │   └── genprime/                 # Build-time CLI quick reference generator (agenc prime)
 ├── internal/
@@ -407,7 +410,7 @@ Directory Structure
 │   ├── server/                   # HTTP API server (unix socket)
 │   ├── tmux/                     # Tmux keybindings generation
 │   ├── terminal/                 # Terminal backend interface and in-memory fake
-│   ├── rex/                      # Rex terminal backend: backend.go (CLI-driven lifecycle and queries), testdata/ (captured server output fixtures)
+│   ├── rex/                      # Rex terminal backend: backend.go (CLI-driven lifecycle and queries), keys.go (send-keys names), keybindings.go (agenc.lua generator), dispatch.go (palette command plans and the Rex calls they make), testdata/ (captured server output fixtures, agenc.lua golden)
 │   ├── wrapper/                  # Claude child process management
 │   ├── history/                  # Prompt extraction from history.jsonl
 │   ├── session/                  # Session name resolution and transcript access
@@ -693,6 +696,8 @@ There are three execution contexts that reach these server endpoints. Each must 
 
 - tmux popup panes (created by `display-popup`) do not appear in `tmux list-panes -a`. Any code that resolves pane IDs to sessions will fail on popup pane IDs. This is why `$AGENC_CALLING_PANE_ID` (the underlying pane, captured at keybinding time before any popup is created) must be preferred over `$TMUX_PANE` in popup contexts.
 - A mission's pane can be linked into multiple sessions simultaneously (e.g., when "migrating" a mission between sessions). Resolving a session by listing panes (`tmux list-panes -a` and picking the first non-pool match) returns an arbitrary linked session, not necessarily the user's current one. The session must come from `#{session_name}` in the calling client's context — never from pane-listing on a multi-linked pane.
+
+**Rex keybindings and palette.** Under Rex there is no run-shell and no popup. The generated `agenc.lua` (`internal/rex/keybindings.go`) runs two hidden commands with the caller's block and session as argv elements: `agenc rex palette-items` (`cmd/rex_palette_items.go`) prints the palette as JSON for `rex.ui.pick`, and `agenc rex dispatch` (`cmd/rex_dispatch.go`) runs the chosen command. Dispatch resolves the calling mission from the block through the same `GET /missions?tmux_pane=` lookup `agenc tmux resolve-mission` uses (`resolveMissionUUIDForPane` in `cmd/tmux_resolve_mission.go`; the server stores Rex blocks as `block:<uuid>` in the same column). It sets `AGENC_CALLING_PANE_ID` and `REX_BLOCK` to the block, so `getCallerTarget()` sends it as `calling_pane`, adds `AGENC_CALLING_MISSION_UUID` for mission-scoped commands, always supplies `PATH` (a Rex layer or split does not inherit the caller's), and drops `TMUX`, `TMUX_PANE` and `AGENC_CALLING_SESSION_NAME`. Builtins follow their plan in `internal/rex/dispatch.go`: a background program (started in its own session, output to the palette log), a floating layer for what tmux showed in a popup, a split of the calling block, or a new tab. Custom and overridden commands run as `sh -c`, unless they mention tmux, in which case they are hidden.
 
 When adding new palette commands or keybindings that invoke CLI commands needing pane or session context, ensure both `AGENC_CALLING_PANE_ID` and `AGENC_CALLING_SESSION_NAME` are available in the execution environment. For display-popup commands, this means injecting both via `-e` flags. The keybinding generator (`internal/tmux/keybindings.go`) and palette dispatch (`cmd/tmux_palette.go`) handle this automatically.
 

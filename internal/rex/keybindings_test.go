@@ -426,3 +426,41 @@ func TestBuildLuaBindingsPaletteFirst(t *testing.T) {
 		t.Errorf("bindings = %v", bindings)
 	}
 }
+
+func TestBindingKeyBareEnterAndTabGiveTheirOwnReasons(t *testing.T) {
+	for in, want := range map[string]string{
+		"-n Enter": "would stop prompts being submitted",
+		"-n Tab":   "would swallow completion",
+	} {
+		_, err := BindingKey(in)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("BindingKey(%q) error = %v, want it to say %q", in, err, want)
+		}
+	}
+	if _, err := BindingKey("-n Tab"); err != nil && strings.Contains(err.Error(), "prompts being submitted") {
+		t.Errorf("tab's refusal borrows enter's reason: %v", err)
+	}
+}
+
+// TestGeneratedLuaPaletteHandlesPickReasons pins how the palette action reads
+// rex.ui.pick: it returns the chosen item's id (a string), or nil plus a
+// reason (Rex docs, customize/custom-ui, "When There Is No Answer"). A cancel
+// is silent; any other reason is raised so the person who pressed the key
+// sees why nothing happened; only a string id reaches dispatch.
+func TestGeneratedLuaPaletteHandlesPickReasons(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		`local choice, why, detail = rex.ui.pick{`,
+		`if why == "cancelled" then`,
+		`error(table.concat(msg), 0)`,
+		`if type(choice) ~= "string" then`,
+		`dispatch(ctx, choice)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated palette action lacks %q", want)
+		}
+	}
+	if strings.Contains(code, "if choice == nil then\n    return\n  end") {
+		t.Error("palette still returns silently on every nil pick, hiding busy/no_client/timeout")
+	}
+}

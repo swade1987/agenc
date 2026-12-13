@@ -297,3 +297,26 @@ func TestNewRunnerPassesAutostartFalseExactlyOnce(t *testing.T) {
 		t.Errorf("real argv = %q, want %q", data, want)
 	}
 }
+
+// TestSplitAndNewTabOmitCwdWhenEmpty: the draft split has no mission
+// directory, and `-c ""` is not "the caller's directory"; with no cwd, Rex
+// chooses, as tmux split-window does without -c.
+func TestSplitAndNewTabOmitCwdWhenEmpty(t *testing.T) {
+	var calls []call
+	r := recordingRunner(&calls, `{}`, `{}`)
+	if err := r.Split("block:b1", "", []string{"agenc"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.NewTab("s", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"--autostart=false", "split", "-b", "block:b1", "--split=right", "--", "agenc"},
+		{"--autostart=false", "run", "-s", "s"},
+	}
+	for i := range want {
+		if !reflect.DeepEqual(calls[i].args, want[i]) {
+			t.Errorf("args = %v, want %v", calls[i].args, want[i])
+		}
+	}
+}

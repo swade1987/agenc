@@ -53,9 +53,26 @@ local function palette(ctx)
   if data == nil then
     error(trimmed(err), 0)
   end
-  local choice = rex.ui.pick{title = data.title or "AgenC", placeholder = "Search AgenC commands", items = data.items or {}}
+  -- rex.ui.pick returns the chosen item's id, or nil, a reason and, for
+  -- "failed" only, a detail. A cancel is the person's own choice and stays
+  -- silent; any other reason (timeout, no_client, unsupported, busy, failed)
+  -- is raised so whoever pressed the key sees why nothing happened.
+  local choice, why, detail = rex.ui.pick{title = data.title or "AgenC", placeholder = "Search AgenC commands", items = data.items or {}}
   if choice == nil then
-    return
+    if why == "cancelled" then
+      return
+    end
+    local msg = {"AgenC palette got no answer: ", tostring(why)}
+    if detail ~= nil then
+      msg[#msg + 1] = ": "
+      msg[#msg + 1] = tostring(detail)
+    end
+    error(table.concat(msg), 0)
+  end
+  -- Items are single-choice with no allow_other, so the answer is an id
+  -- string; anything else must not reach dispatch as a command name.
+  if type(choice) ~= "string" then
+    error("AgenC palette returned an unexpected answer", 0)
   end
   dispatch(ctx, choice)
 end

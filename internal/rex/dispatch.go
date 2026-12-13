@@ -168,10 +168,12 @@ func (r Runner) OpenLayer(callerBlock string, argv []string, env map[string]stri
 	return nil
 }
 
-// Split splits the caller's block to the right, in cwd. With a non-empty argv
-// the new block runs it; otherwise it starts the user's shell.
+// Split splits the caller's block to the right, in cwd (Rex's default when
+// cwd is empty). With a non-empty argv the new block runs it; otherwise it
+// starts the user's shell.
 func (r Runner) Split(callerBlock, cwd string, argv []string, env map[string]string) error {
-	args := []string{"split", "-b", callerBlock, "--split=right", "-c", cwd}
+	args := []string{"split", "-b", callerBlock, "--split=right"}
+	args = append(args, cwdArgs(cwd)...)
 	args = append(args, envArgs(env)...)
 	if len(argv) > 0 {
 		args = append(args, "--")
@@ -183,14 +185,25 @@ func (r Runner) Split(callerBlock, cwd string, argv []string, env map[string]str
 	return nil
 }
 
-// NewTab opens a new window in session running the user's shell in cwd.
+// NewTab opens a new window in session running the user's shell in cwd
+// (Rex's default when cwd is empty).
 func (r Runner) NewTab(session, cwd string, env map[string]string) error {
-	args := []string{"run", "-s", session, "-c", cwd}
+	args := []string{"run", "-s", session}
+	args = append(args, cwdArgs(cwd)...)
 	args = append(args, envArgs(env)...)
 	if _, err := r.rex(nil, args...); err != nil {
 		return stacktrace.Propagate(err, "failed to open a Rex tab in session '%v'", session)
 	}
 	return nil
+}
+
+// cwdArgs is "-c cwd", or nothing for an empty cwd: `-c ""` is not "the
+// caller's directory".
+func cwdArgs(cwd string) []string {
+	if cwd == "" {
+		return nil
+	}
+	return []string{"-c", cwd}
 }
 
 // envArgs renders env as repeated --env K=V arguments, sorted for stable argv.

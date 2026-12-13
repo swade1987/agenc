@@ -20,10 +20,22 @@ func validRexKey(k string) bool {
 	return validRexKeyPattern.MatchString(k)
 }
 
-// bindableRexKey is validRexKey minus bare enter and tab: binding either
-// would stop the user submitting a prompt or completing in the shell.
+// bareKeyRefusals names why bare enter and tab are never bound. They are
+// special because tmux's C-m and C-i are the same keys as Enter and Tab: a
+// tmux binding written as either reaches Rex looking like an ordinary key, and
+// binding it would take Enter from every prompt or Tab from every shell's
+// completion. BindingKey keeps C-m and C-i literal (ctrl+m, ctrl+i), which Rex
+// holds apart from enter and tab, so only a binding that names the bare key
+// is refused.
+var bareKeyRefusals = map[string]string{
+	"enter": "would stop prompts being submitted",
+	"tab":   "would swallow completion",
+}
+
+// bindableRexKey is validRexKey minus bare enter and tab; see bareKeyRefusals.
 func bindableRexKey(k string) bool {
-	return validRexKey(k) && k != "enter" && k != "tab"
+	_, refused := bareKeyRefusals[k]
+	return validRexKey(k) && !refused
 }
 
 const tableBindingsUnsupported = "table bindings are not installed under Rex"
@@ -46,8 +58,8 @@ func BindingKey(tmuxBindArgs string) (string, error) {
 	if !ok || !validRexKey(key) {
 		return "", fmt.Errorf("tmux key %q has no Rex binding equivalent", tmuxKey)
 	}
-	if !bindableRexKey(key) {
-		return "", fmt.Errorf("tmux key %q would bind bare %s, which stops prompts being submitted; choose a key with a modifier", tmuxKey, key)
+	if reason, refused := bareKeyRefusals[key]; refused {
+		return "", fmt.Errorf("tmux key %q binds bare %s, which %s; choose a key with a modifier", tmuxKey, key, reason)
 	}
 	return key, nil
 }
@@ -182,9 +194,26 @@ local function palette(ctx)
   if data == nil then
     error(trimmed(err), 0)
   end
-  local choice = rex.ui.pick{title = data.title or "AgenC", placeholder = "Search AgenC commands", items = data.items or {}}
+  -- rex.ui.pick returns the chosen item's id, or nil, a reason and, for
+  -- "failed" only, a detail. A cancel is the person's own choice and stays
+  -- silent; any other reason (timeout, no_client, unsupported, busy, failed)
+  -- is raised so whoever pressed the key sees why nothing happened.
+  local choice, why, detail = rex.ui.pick{title = data.title or "AgenC", placeholder = "Search AgenC commands", items = data.items or {}}
   if choice == nil then
-    return
+    if why == "cancelled" then
+      return
+    end
+    local msg = {"AgenC palette got no answer: ", tostring(why)}
+    if detail ~= nil then
+      msg[#msg + 1] = ": "
+      msg[#msg + 1] = tostring(detail)
+    end
+    error(table.concat(msg), 0)
+  end
+  -- Items are single-choice with no allow_other, so the answer is an id
+  -- string; anything else must not reach dispatch as a command name.
+  if type(choice) ~= "string" then
+    error("AgenC palette returned an unexpected answer", 0)
   end
   dispatch(ctx, choice)
 end
@@ -229,6 +258,11 @@ func GenerateAgencLua(p LuaParams) string {
 	sb.WriteString(agencLuaPrelude)
 	sb.WriteString("\n")
 	for _, b := range p.Bindings {
+		// Second gate: BuildLuaBindings already refuses these keys with a
+		// reason the user sees. This silent drop exists for bindings that
+		// reach the generator any other way, so no key outside the
+		// validRexKey grammar (or a bare enter or tab) is ever written into
+		// agenc.lua, whatever the caller did.
 		if !bindableRexKey(b.RexKey) {
 			continue
 		}
