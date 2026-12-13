@@ -8,7 +8,7 @@ Breaking Changes
 
 *Shipped in v0.16.0.*
 
-A mission used to carry its Claude flags in two places: `agenc mission new --model` and `--effort`, stored separately, and the ordered list given after `--`. They are now one list. `--model` and `--effort` are no longer `agenc mission new` flags, and the `defaultModel` keys in `config.yml`, top-level and per repo, are no longer read. A default model is an ordinary `claudeArgs` entry. Precedence is one rule: the top-level `claudeArgs`, then the repo's, then the mission's own list, and Claude takes the last value of a repeated flag.
+A mission used to carry its Claude flags in two places: `agenc mission new --model` and `--effort`, stored separately, and the ordered list given after `--`. They are now one list. Retired with it: the `--model` and `--effort` flags on `agenc mission new`, the `--default-model` flag on `agenc config repoConfig set`, the `defaultModel` key in `agenc config set`, `get` and `unset`, and the `defaultModel` keys in `config.yml`, top-level and per repo. A default model is an ordinary `claudeArgs` entry. Precedence is one rule: the top-level `claudeArgs`, then the repo's, then the mission's own list, and Claude takes the last value of a repeated flag.
 
 Existing missions keep their model and effort: the database migration moves each one into that mission's list.
 
@@ -24,7 +24,7 @@ agenc mission new owner/repo --model opus --effort high
 agenc mission new owner/repo -- --model opus --effort high
 ```
 
-Move `defaultModel` into `claudeArgs`. AgenC refuses to load a `config.yml` that still sets it, and the error names the exact replacement for each key:
+Move `defaultModel` into `claudeArgs` **before** you run `agenc server restart` on the new version. AgenC refuses to load a `config.yml` that still sets it, and until it loads no mission starts. The error names the exact replacement for each key:
 
 ```yaml
 # Before
@@ -35,6 +35,8 @@ claudeArgs:
   - --model
   - opus
 ```
+
+For one repo, `agenc config repoConfig set owner/repo --claude-args "--model,opus"` replaces `--default-model opus`.
 
 ### AgenC now installs from `swade1987/tap`
 

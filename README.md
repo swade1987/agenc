@@ -89,7 +89,7 @@ brew install swade1987/tap/agenc
 agenc server restart
 ```
 
-Until the restart, AgenC warns `Server is running <old> but CLI is <new>`. Your missions, repos and config carry over. Going back to upstream's build afterwards is not tested.
+If your `config.yml` sets `defaultModel`, replace it with a `claudeArgs` entry before the restart (see `CHANGELOG.md`): this build refuses to load a config that still sets it, and no mission starts until it loads. Until the restart, AgenC warns `Server is running <old> but CLI is <new>`. Your missions and repos carry over. Going back to upstream's build afterwards is not tested.
 
 ### Install (Linux)
 
