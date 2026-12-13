@@ -13,6 +13,14 @@ import "errors"
 // server failure.
 var ErrUnsupportedKey = errors.New("unsupported key")
 
+// Paster is implemented by a backend that can paste text into a pane as one
+// bracketed paste. It is separate from Backend because tmux pastes through a
+// buffer the CLI loads itself (cmd/mission_draft.go), so only a backend with no
+// such path needs it. The server answers 501 when its backend is not a Paster.
+type Paster interface {
+	Paste(paneID, text string) error
+}
+
 // PaneInfo is a mission pane and the PID of its root process. PID is 0 when the
 // caller asked ListMissionPanes not to resolve PIDs.
 type PaneInfo struct {

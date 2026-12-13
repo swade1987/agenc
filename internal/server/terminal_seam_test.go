@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -356,5 +357,88 @@ func TestRequiredCallerSessionEmptyWithoutErrorIsWorded(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), paneID) {
 		t.Errorf("error does not name the pane: %q", err.Error())
+	}
+}
+
+func newPasteTestMission(t *testing.T, srv *Server, fake terminal.Backend) (missionID, paneID string) {
+	t.Helper()
+	mission, err := srv.db.CreateMission("", nil)
+	if err != nil {
+		t.Fatalf("failed to create mission: %v", err)
+	}
+	paneID, err = fake.CreatePoolWindow(mission.ShortID, "cmd")
+	if err != nil {
+		t.Fatalf("failed to create pool window: %v", err)
+	}
+	if err := srv.db.SetTmuxPane(mission.ID, paneID); err != nil {
+		t.Fatalf("failed to set tmux pane: %v", err)
+	}
+	return mission.ID, paneID
+}
+
+func pasteRequest(id, body string) *http.Request {
+	req := httptest.NewRequest("POST", "/missions/"+id+"/paste", strings.NewReader(body))
+	req.SetPathValue("id", id)
+	return req
+}
+
+func TestPasteEndpointNotPasterIs501(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake() // the plain Fake has no Paste method
+	srv.terminal = fake
+	id, _ := newPasteTestMission(t, srv, fake)
+
+	err := srv.handlePaste(httptest.NewRecorder(), pasteRequest(id, `{"text":"hi"}`))
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if got := httpStatusFromError(err); got != http.StatusNotImplemented {
+		t.Errorf("status = %d, want 501 (err: %v)", got, err)
+	}
+}
+
+func TestPasteEndpointRexPastesToMissionPane(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFakePaster()
+	srv.terminal = fake
+	id, paneID := newPasteTestMission(t, srv, fake)
+
+	text := "line one\n\"quoted\" --flag"
+	body, _ := json.Marshal(map[string]string{"text": text})
+	if err := srv.handlePaste(httptest.NewRecorder(), pasteRequest(id, string(body))); err != nil {
+		t.Fatalf("paste failed: %v", err)
+	}
+	if got := fake.Pasted[paneID]; len(got) != 1 || got[0] != text {
+		t.Errorf("pasted to %s = %q, want exactly %q", paneID, got, text)
+	}
+}
+
+func TestPasteEndpointRejections(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFakePaster()
+	srv.terminal = fake
+	id, _ := newPasteTestMission(t, srv, fake)
+
+	cases := []struct {
+		name, id, body string
+		want           int
+	}{
+		{"unknown mission", "no-such-mission", `{"text":"hi"}`, http.StatusNotFound},
+		{"empty text", id, `{"text":""}`, http.StatusBadRequest},
+		{"bad json", id, `{`, http.StatusBadRequest},
+		{"over the cap", id, `{"text":"` + strings.Repeat("a", maxPasteBodyBytes) + `"}`, http.StatusRequestEntityTooLarge},
+	}
+	for _, c := range cases {
+		err := srv.handlePaste(httptest.NewRecorder(), pasteRequest(c.id, c.body))
+		if err == nil {
+			t.Errorf("%s: expected an error", c.name)
+			continue
+		}
+		if got := httpStatusFromError(err); got != c.want {
+			t.Errorf("%s: status = %d, want %d (err: %v)", c.name, got, c.want, err)
+		}
+	}
+	if len(fake.Pasted) != 0 {
+		t.Errorf("a rejected request pasted: %v", fake.Pasted)
 	}
 }

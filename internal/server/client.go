@@ -363,6 +363,12 @@ func (c *Client) SendKeys(id string, keys []string) error {
 	return c.Post("/missions/"+id+"/send-keys", body, nil)
 }
 
+// PasteToMission pastes text into a running mission's pane as one bracketed
+// paste. The server answers 501 when its terminal backend cannot paste.
+func (c *Client) PasteToMission(id, text string) error {
+	return c.Post("/missions/"+id+"/paste", PasteRequest{Text: text}, nil)
+}
+
 // CreateMission creates a new mission via the server.
 func (c *Client) CreateMission(req CreateMissionRequest) (*database.Mission, error) {
 	var resp MissionResponse

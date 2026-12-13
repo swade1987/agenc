@@ -5,6 +5,7 @@
 package rex
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -28,6 +29,9 @@ type Backend struct {
 	// rex's stderr. Tests replace it.
 	run func(args ...string) ([]byte, error)
 
+	// runStdin is run with data on rex's stdin. Tests replace it.
+	runStdin func(stdin []byte, args ...string) ([]byte, error)
+
 	// ensureMu serialises EnsureSession's check-then-create, which concurrent
 	// mission restores reach through CreatePoolWindow and EnsurePool.
 	ensureMu sync.Mutex
@@ -40,6 +44,11 @@ func NewBackend(poolSessionName string, logger interface{ Printf(string, ...any)
 		logger:          logger,
 		run: func(args ...string) ([]byte, error) {
 			return outputWithStderr(exec.Command("rex", args...))
+		},
+		runStdin: func(stdin []byte, args ...string) ([]byte, error) {
+			cmd := exec.Command("rex", args...)
+			cmd.Stdin = bytes.NewReader(stdin)
+			return outputWithStderr(cmd)
 		},
 	}
 }
@@ -595,6 +604,44 @@ func (b *Backend) SendKeys(paneID string, keys []string) error {
 	}
 	return flush()
 }
+
+// IsBlockID reports whether paneID is a Rex block ID ("block:<uuid>") rather
+// than a tmux pane number. Callers that must pick a backend's behaviour from a
+// stored pane ID use it.
+func IsBlockID(paneID string) bool { return strings.HasPrefix(paneID, "block:") }
+
+// Paste pastes text into the block as one bracketed paste, through the control
+// API's block.event with a paste event. Rex wraps the text in the bracketed
+// paste markers itself when the program in the block has asked for them
+// (measured: ESC[200~ ... ESC[201~ reached a program that had enabled mode
+// 2004, newlines intact). The text travels as JSON on stdin, never in argv or
+// a shell string, so quotes, newlines and a leading dash are inert.
+func (b *Backend) Paste(paneID, text string) error {
+	if !IsBlockID(paneID) {
+		return fmt.Errorf("%q is not a Rex block ID", paneID)
+	}
+	type payload struct {
+		Text string `json:"text"`
+	}
+	type event struct {
+		Type    string  `json:"type"`
+		Payload payload `json:"payload"`
+	}
+	body, err := json.Marshal(struct {
+		BlockID string `json:"block_id"`
+		Event   event  `json:"event"`
+	}{paneID, event{"paste", payload{text}}})
+	if err != nil {
+		return stacktrace.Propagate(err, "failed to encode paste event")
+	}
+	args := []string{"--autostart=false", "api", "call", "-s", paneID, "block.event", "-"}
+	if _, err := b.runStdin(body, args...); err != nil {
+		return stacktrace.Propagate(err, "failed to paste into Rex block '%v'", paneID)
+	}
+	return nil
+}
+
+var _ terminal.Paster = (*Backend)(nil)
 
 // compile-time check that Backend implements terminal.Backend.
 var _ terminal.Backend = (*Backend)(nil)

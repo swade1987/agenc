@@ -1,6 +1,7 @@
 package rex
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -613,5 +614,60 @@ func TestRespawnScriptPreservesCommand(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("script output = %q, want %q", got, want)
+	}
+}
+
+func TestIsBlockID(t *testing.T) {
+	for id, want := range map[string]bool{"block:01a2": true, "42": false, "": false, "%42": false, "session:x": false} {
+		if got := IsBlockID(id); got != want {
+			t.Errorf("IsBlockID(%q) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+// The pasted text is user content: it must travel as JSON on stdin, never in argv.
+func TestRexPasteSendsJSONOnStdin(t *testing.T) {
+	text := "say \"hi\"\nsecond line --flag $(rm -rf x) 'q'"
+	var gotArgs []string
+	var gotStdin []byte
+	b := NewBackend("pool", nopLogger{})
+	b.runStdin = func(stdin []byte, args ...string) ([]byte, error) {
+		gotArgs, gotStdin = args, stdin
+		return []byte("{}"), nil
+	}
+	if err := b.Paste(fixtureBlockID, text); err != nil {
+		t.Fatal(err)
+	}
+	wantArgs := []string{"--autostart=false", "api", "call", "-s", fixtureBlockID, "block.event", "-"}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Fatalf("argv = %q, want %q", gotArgs, wantArgs)
+	}
+	for _, a := range gotArgs {
+		if strings.Contains(a, "second line") || strings.Contains(a, "--flag") {
+			t.Fatalf("argv carries the text: %q", gotArgs)
+		}
+	}
+	var ev struct {
+		BlockID string `json:"block_id"`
+		Event   struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Text string `json:"text"`
+			} `json:"payload"`
+		} `json:"event"`
+	}
+	if err := json.Unmarshal(gotStdin, &ev); err != nil {
+		t.Fatalf("stdin is not JSON: %v: %s", err, gotStdin)
+	}
+	if ev.BlockID != fixtureBlockID || ev.Event.Type != "paste" || ev.Event.Payload.Text != text {
+		t.Fatalf("event = %+v, want block %q type paste text %q", ev, fixtureBlockID, text)
+	}
+}
+
+func TestRexPasteRefusesNonBlockPane(t *testing.T) {
+	b := NewBackend("pool", nopLogger{})
+	b.runStdin = func([]byte, ...string) ([]byte, error) { t.Fatal("rex must not run"); return nil, nil }
+	if err := b.Paste("42", "x"); err == nil {
+		t.Fatal("expected an error for a non-block pane ID")
 	}
 }
