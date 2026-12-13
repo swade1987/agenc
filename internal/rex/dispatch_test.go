@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,6 +55,38 @@ func TestBuiltinPlanTable(t *testing.T) {
 	}
 	if !PlanFor(resolvedBuiltin("sideShell")).MissionDir {
 		t.Error("sideShell must run in the mission directory")
+	}
+}
+
+func TestBuiltinPlanArgvExact(t *testing.T) {
+	u := "$AGENC_CALLING_MISSION_UUID"
+	want := map[string][]string{
+		"quickClaude":       {"agenc", "mission", "new", "--blank"},
+		"talkToAgenc":       {"agenc", "mission", "new", "--adjutant"},
+		"detachMission":     {"agenc", "mission", "detach", u},
+		"stopMission":       {"agenc", "mission", "stop", u},
+		"reloadMission":     {"agenc", "mission", "reload", u},
+		"sendFeedback":      {"agenc", "mission", "new", "--adjutant", "--prompt", "I'd like to send feedback about AgenC"},
+		"joinDiscord":       {"agenc", "discord"},
+		"starAgenc":         {"agenc", "star"},
+		"showNotifications": {"agenc", "notification", "manage"},
+		"switchMission":     {"agenc", "mission", "attach"},
+		"newMission":        {"agenc", "mission", "new"},
+		"renameSession":     {"agenc", "mission", "rename", u},
+		"removeMission":     {"agenc", "mission", "rm"},
+		"nukeMissions":      {"agenc", "mission", "nuke"},
+		"stashWorkspace":    {"agenc", "stash", "push"},
+		"restoreWorkspace":  {"agenc", "stash", "pop"},
+		"draft":             {"agenc", "mission", "draft", u},
+		"sideShell":         nil,
+		"shell":             nil,
+		"copyMissionUuid":   nil,
+		"exitTmux":          nil,
+	}
+	for name, argv := range want {
+		if got := PlanFor(resolvedBuiltin(name)).Argv; !reflect.DeepEqual(got, argv) {
+			t.Errorf("%s: argv = %q, want %q", name, got, argv)
+		}
 	}
 }
 
@@ -221,5 +255,45 @@ func TestOpenLayerPropagatesErrors(t *testing.T) {
 	r := Runner{run: func([]byte, ...string) ([]byte, error) { return nil, fmt.Errorf("boom") }}
 	if err := r.OpenLayer("block:b", []string{"x"}, nil, 0.5, 0.5); err == nil {
 		t.Error("expected error")
+	}
+}
+
+func TestPlanForReturnsIndependentArgv(t *testing.T) {
+	for _, name := range []string{"stopMission", "sendFeedback", "renameSession"} {
+		p := PlanFor(resolvedBuiltin(name))
+		want := append([]string(nil), p.Argv...)
+		for i := range p.Argv {
+			p.Argv[i] = "uuid-1"
+		}
+		if got := PlanFor(resolvedBuiltin(name)).Argv; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: mutating one result changed the next: %v, want %v", name, got, want)
+		}
+	}
+	open := config.ResolvedPaletteCommand{Name: "open-repo-a/b", Command: "agenc mission new a/b"}
+	p := PlanFor(open)
+	p.Argv[0] = "x"
+	if PlanFor(open).Argv[0] != "agenc" {
+		t.Error("open-repo argv is shared")
+	}
+}
+
+func TestNewRunnerPassesAutostartFalseExactlyOnce(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "args")
+	script := "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > " + out + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "rex"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := NewRunner().Split("block:b", "/w", []string{"x"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "--autostart=false\nsplit\n-b\nblock:b\n--split=right\n-c\n/w\n--\nx\n"
+	if string(data) != want {
+		t.Errorf("real argv = %q, want %q", data, want)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,10 +66,11 @@ var builtinPlans = map[string]Plan{
 	"stashWorkspace":    {Kind: PlanLayer, Argv: []string{"agenc", "stash", "push"}, W: 0.68, H: 0.63},
 	"restoreWorkspace":  {Kind: PlanLayer, Argv: []string{"agenc", "stash", "pop"}, W: 0.68, H: 0.63},
 	"sideShell":         {Kind: PlanSplitShell, MissionDir: true},
-	"draft":             {Kind: PlanSplitArgv, Argv: []string{"agenc", "mission", "draft", missionUUIDToken}},
-	"shell":             {Kind: PlanNewTab, MissionDir: true},
-	"copyMissionUuid":   {Kind: PlanShell},
-	"exitTmux":          {Kind: PlanUnsupported},
+	// Known gap: tmux's version split with -d (no focus) and then entered copy-mode; this one focuses the split and has no copy-mode.
+	"draft":           {Kind: PlanSplitArgv, Argv: []string{"agenc", "mission", "draft", missionUUIDToken}},
+	"shell":           {Kind: PlanNewTab, MissionDir: true},
+	"copyMissionUuid": {Kind: PlanShell},
+	"exitTmux":        {Kind: PlanUnsupported},
 }
 
 const openRepoPrefix = "open-repo-"
@@ -78,6 +80,13 @@ const openRepoPrefix = "open-repo-"
 // overrode, and every custom command, runs as `sh -c` unless it mentions tmux,
 // which Rex cannot run.
 func PlanFor(cmd config.ResolvedPaletteCommand) Plan {
+	plan := planFor(cmd)
+	// Callers substitute into Argv; never hand out the table's backing array.
+	plan.Argv = slices.Clone(plan.Argv)
+	return plan
+}
+
+func planFor(cmd config.ResolvedPaletteCommand) Plan {
 	if def, ok := config.BuiltinPaletteCommands[cmd.Name]; ok && def.Command != nil && *def.Command == cmd.Command {
 		if plan, ok := builtinPlans[cmd.Name]; ok {
 			return plan
@@ -104,11 +113,11 @@ type Runner struct {
 	run func(stdin []byte, args ...string) ([]byte, error)
 }
 
-// NewRunner returns a Runner that shells out to `rex --autostart=false …`, so
-// AgenC never starts a Rex server.
+// NewRunner returns a Runner that shells out to rex. Runner.rex adds the
+// leading --autostart=false, so AgenC never starts a Rex server.
 func NewRunner() Runner {
 	return Runner{run: func(stdin []byte, args ...string) ([]byte, error) {
-		cmd := exec.Command("rex", append([]string{"--autostart=false"}, args...)...)
+		cmd := exec.Command("rex", args...)
 		if stdin != nil {
 			cmd.Stdin = bytes.NewReader(stdin)
 		}
