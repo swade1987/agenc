@@ -3,6 +3,7 @@ package rex
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -572,6 +573,79 @@ func TestInstallCheckedRestoresOnCheckFailure(t *testing.T) {
 			t.Errorf("reload ran after a failed check: %q", call)
 		}
 	}
+}
+
+// TestInstallCheckedFailureMessagesKeepContext checks what a person reads when
+// the config check fails: the brief message chain (the form agenc prints) on
+// one line with no Go frames, saying whether the files were restored and
+// naming the files.
+func TestInstallCheckedFailureMessagesKeepContext(t *testing.T) {
+	checkOut := `{"diagnostics": [{"severity": "error", "source": "agenc.lua:3", "message": "boom"}]}`
+	assertPlain := func(t *testing.T, msg string) {
+		t.Helper()
+		if strings.Contains(msg, "--- at") || strings.Contains(msg, ".go:") || strings.Contains(msg, "\n") {
+			t.Errorf("message is not one plain line: %q", msg)
+		}
+	}
+
+	t.Run("check fails and restore succeeds", func(t *testing.T) {
+		dir := t.TempDir()
+		initPath := filepath.Join(dir, "init.lua")
+		failing := &fakeConfigTool{checkOut: checkOut, checkErr: errors.New("exit status 1")}
+		_, _, err := InstallChecked(initPath, testLua, failing.tool())
+		if err == nil {
+			t.Fatal("no error")
+		}
+		msg := fmt.Sprintf("%#s", err)
+		assertPlain(t, msg)
+		for _, want := range []string{"boom", "put back", dir} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("message %q lacks %q", msg, want)
+			}
+		}
+	})
+
+	t.Run("check fails and restore fails", func(t *testing.T) {
+		dir := t.TempDir()
+		initPath := filepath.Join(dir, "init.lua")
+		writeFile(t, initPath, "-- user", 0o600)
+		// The check itself makes the directory read-only, so putting the
+		// files back fails.
+		tool := ConfigTool{
+			Available: func() bool { return true },
+			Run: func(args ...string) ([]byte, error) {
+				if err := os.Chmod(dir, 0o500); err != nil {
+					t.Fatal(err)
+				}
+				return []byte(checkOut), errors.New("exit status 1")
+			},
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		_, _, err := InstallChecked(initPath, testLua, tool)
+		if err == nil {
+			t.Fatal("no error")
+		}
+		msg := fmt.Sprintf("%#s", err)
+		assertPlain(t, msg)
+		for _, want := range []string{"boom", "restoring", "may be modified", initPath} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("message %q lacks %q", msg, want)
+			}
+		}
+	})
+
+	t.Run("the check tool failing names the check", func(t *testing.T) {
+		failing := &fakeConfigTool{checkOut: "not json", checkErr: errors.New("exit status 1")}
+		_, _, err := InstallChecked(filepath.Join(t.TempDir(), "init.lua"), testLua, failing.tool())
+		if err == nil {
+			t.Fatal("no error")
+		}
+		msg := fmt.Sprintf("%#s", err)
+		assertPlain(t, msg)
+		if !strings.Contains(msg, "rex config check failed") {
+			t.Errorf("message %q lacks the check context", msg)
+		}
+	})
 }
 
 func TestInstallCheckedChecksTheInstalledInit(t *testing.T) {

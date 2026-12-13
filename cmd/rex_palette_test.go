@@ -3,6 +3,8 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -165,7 +167,7 @@ func TestRexPaletteLineShowsRexKeys(t *testing.T) {
 	for _, c := range cases {
 		entry := config.ResolvedPaletteCommand{Name: "n", Title: "Side Shell", Description: "d", TmuxKeybinding: c.binding}
 		line := formatRexPaletteEntryLineForPicker(entry)
-		plain := plainRexDisplayTitle(entry)
+		plain, _, _ := strings.Cut(stripAnsiForTest(line), "\t")
 		if strings.Contains(line, "prefix") || strings.Contains(plain, "prefix") || strings.Contains(line, "C-p") {
 			t.Errorf("%q: tmux notation leaked: %q / %q", c.binding, line, plain)
 		}
@@ -175,13 +177,66 @@ func TestRexPaletteLineShowsRexKeys(t *testing.T) {
 		if c.want == "" && plain != "Side Shell" {
 			t.Errorf("%q: plain title = %q, want bare title", c.binding, plain)
 		}
-		// fzf strips ANSI, so the selected text must start with the plain title.
-		if !strings.HasPrefix(stripAnsiForTest(line), plain) {
-			t.Errorf("%q: plain title %q is not a prefix of the stripped line %q", c.binding, plain, stripAnsiForTest(line))
-		}
 	}
 }
 
 func stripAnsiForTest(s string) string {
 	return regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(s, "")
+}
+
+// fakeFzfPath writes an executable fzf with the given shell body into a new
+// directory and returns the directory, to be the whole PATH of a test.
+func fakeFzfPath(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := "#!/bin/sh\n" + body + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "fzf"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestPickWithFzfExitCodes(t *testing.T) {
+	entries := []config.ResolvedPaletteCommand{{Name: "a", Title: "A"}}
+	for _, code := range []string{"130", "1"} {
+		t.Run("exit "+code+" is a cancel", func(t *testing.T) {
+			t.Setenv("PATH", fakeFzfPath(t, "/bin/cat >/dev/null; exit "+code))
+			name, err := pickWithFzf(entries, 0)
+			if !errors.Is(err, errRexPaletteCancelled) || name != "" {
+				t.Errorf("got (%q, %v), want a cancel", name, err)
+			}
+		})
+	}
+	t.Run("another exit code is a failure", func(t *testing.T) {
+		t.Setenv("PATH", fakeFzfPath(t, "/bin/cat >/dev/null; exit 2"))
+		_, err := pickWithFzf(entries, 0)
+		if err == nil || errors.Is(err, errRexPaletteCancelled) {
+			t.Errorf("err = %v, want a real failure", err)
+		}
+	})
+	t.Run("a missing fzf says so", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir())
+		_, err := pickWithFzf(entries, 0)
+		if err == nil || !strings.Contains(err.Error(), "needs fzf") {
+			t.Errorf("err = %v, want the missing-fzf message", err)
+		}
+	})
+}
+
+// TestPickWithFzfMapsByNameNotTitle checks two entries that look the same to
+// the person still dispatch the one they chose.
+func TestPickWithFzfMapsByNameNotTitle(t *testing.T) {
+	entries := []config.ResolvedPaletteCommand{
+		{Name: "deploy_one", Title: "Deploy", TmuxKeybinding: "x"},
+		{Name: "deploy_two", Title: "Deploy", TmuxKeybinding: "y"},
+	}
+	// The fake picks the last line fzf was given, as fzf would print it.
+	t.Setenv("PATH", fakeFzfPath(t, `esc=$(printf '\033'); /usr/bin/tail -n 1 | /usr/bin/sed "s/$esc\[[0-9;]*m//g"`))
+	name, err := pickWithFzf(entries, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "deploy_two" {
+		t.Errorf("name = %q, want deploy_two", name)
+	}
 }

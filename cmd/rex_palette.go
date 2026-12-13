@@ -176,16 +176,6 @@ func rexKeySuffix(entry config.ResolvedPaletteCommand) string {
 	return key
 }
 
-// plainRexDisplayTitle is the entry's title as fzf returns it once it strips
-// the colour: the title and, when it has one, the Rex key.
-func plainRexDisplayTitle(entry config.ResolvedPaletteCommand) string {
-	title := stripVariationSelectors(entry.Title)
-	if key := rexKeySuffix(entry); key != "" {
-		title += fmt.Sprintf(" (%s)", key)
-	}
-	return title
-}
-
 // formatRexPaletteEntryLineForPicker is formatPaletteEntryLineForPicker with
 // Rex key names in place of tmux's.
 func formatRexPaletteEntryLineForPicker(entry config.ResolvedPaletteCommand) string {
@@ -194,7 +184,7 @@ func formatRexPaletteEntryLineForPicker(entry config.ResolvedPaletteCommand) str
 		line += fmt.Sprintf(" %s(%s)%s", ansiLightBlue, key, ansiReset)
 	}
 	if entry.Description != "" {
-		line += fmt.Sprintf("  %s—  %s%s", ansiDarkGray, entry.Description, ansiReset)
+		line += fmt.Sprintf("\t  %s—  %s%s", ansiDarkGray, entry.Description, ansiReset)
 	}
 	return line
 }
@@ -207,9 +197,13 @@ func pickWithFzf(entries []config.ResolvedPaletteCommand, unread int) (string, e
 	}
 	var input strings.Builder
 	for _, entry := range entries {
-		fmt.Fprintln(&input, formatRexPaletteEntryLineForPicker(entry))
+		// The command name is a hidden first field, so the choice maps back
+		// by name even when two entries share a title.
+		fmt.Fprintf(&input, "%s\t%s\n", entry.Name, formatRexPaletteEntryLineForPicker(entry))
 	}
-	fzfArgs := []string{"--ansi", "--no-multi", "--prompt=  ", "--layout=reverse", "--no-info", "--delimiter", "—", "--nth", "1"}
+	// Field 1 is the name (hidden), field 2 the title and key, field 3 the
+	// description; only the title and key are searched.
+	fzfArgs := []string{"--ansi", "--no-multi", "--prompt=  ", "--layout=reverse", "--no-info", "--delimiter", "\t", "--with-nth", "2,3", "--nth", "1"}
 	if unread > 0 {
 		fzfArgs = append(fzfArgs, "--header="+formatUnreadBannerForPicker(unread))
 	}
@@ -224,12 +218,10 @@ func pickWithFzf(entries []config.ResolvedPaletteCommand, unread int) (string, e
 		}
 		return "", stacktrace.Propagate(err, "fzf selection failed")
 	}
-	selected := strings.TrimSpace(string(output))
-	if idx := strings.Index(selected, "  —  "); idx >= 0 {
-		selected = selected[:idx]
-	}
+	selected := strings.TrimRight(string(output), "\r\n")
+	name, _, _ := strings.Cut(selected, "\t")
 	for _, entry := range entries {
-		if plainRexDisplayTitle(entry) == selected {
+		if entry.Name == name {
 			return entry.Name, nil
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
 
 	"github.com/odyssey/agenc/internal/config"
@@ -228,5 +229,27 @@ func TestRexUsageErrorsStillPrint(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "unknown flag") {
 		t.Errorf("stderr %q lacks the flag error (root %v inject %v)", stderr.String(), rootCmd.SilenceErrors, rexInjectCmd.SilenceErrors)
+	}
+}
+
+// TestReportRexFailureKeepsContextOnOneLine checks inject and uninject print
+// the whole message chain, without Go frames, on one line.
+func TestReportRexFailureKeepsContextOnOneLine(t *testing.T) {
+	root := stacktrace.NewError("rename /x/init.lua: permission denied")
+	err := stacktrace.Propagate(stacktrace.Propagate(root, "restoring the previous files failed"), "rex config check failed")
+	var stderr bytes.Buffer
+	c := &cobra.Command{}
+	c.SetErr(&stderr)
+	if got := reportRexFailure(c, err); got == nil {
+		t.Fatal("reportRexFailure swallowed the error")
+	}
+	out := stderr.String()
+	for _, want := range []string{"rex config check failed", "restoring the previous files failed", "permission denied"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stderr %q lacks %q", out, want)
+		}
+	}
+	if strings.Contains(out, ".go:") || strings.Contains(out, "--- at") || strings.Count(out, "\n") != 1 {
+		t.Errorf("stderr is not one plain line: %q", out)
 	}
 }

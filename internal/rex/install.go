@@ -465,7 +465,7 @@ func (t ConfigTool) check(path string) error {
 		}
 	}
 	if len(problems) > 0 {
-		return stacktrace.NewError("rex config check reported errors:\n  %s", strings.Join(problems, "\n  "))
+		return stacktrace.NewError("rex config check reported errors: %s", strings.Join(problems, "; "))
 	}
 	if runErr != nil {
 		return stacktrace.Propagate(runErr, "rex config check failed")
@@ -521,6 +521,12 @@ func missingDirs(dir string) []string {
 	}
 }
 
+// briefError is err's message chain on one line, with none of the Go stack
+// frames stacktrace's default format adds.
+func briefError(err error) string {
+	return strings.Join(strings.Fields(fmt.Sprintf("%#s", err)), " ")
+}
+
 // InstallChecked runs Install, then rex config check on the installed
 // init.lua. When the check fails, both files are put back as they were and
 // the error says why; nothing is reloaded. checked is false when rex is not
@@ -541,10 +547,17 @@ func InstallChecked(initPath, luaContent string, tool ConfigTool) (res InstallRe
 		for _, d := range createdDirs {
 			_ = os.Remove(d) // deepest first; only removes an empty directory
 		}
-		if joined := errors.Join(errs...); joined != nil {
-			return stacktrace.Propagate(joined, "%v; and restoring the previous files failed", cause)
+		var restoreFailures []string
+		for _, e := range errs {
+			if e != nil {
+				restoreFailures = append(restoreFailures, briefError(e))
+			}
 		}
-		return stacktrace.Propagate(cause, "the previous files were put back and Rex was not reloaded")
+		if len(restoreFailures) > 0 {
+			return stacktrace.NewError("%s; and restoring the previous files failed (%s), so your Rex config may be modified: check '%s' and '%s'",
+				briefError(cause), strings.Join(restoreFailures, "; "), initPath, filepath.Join(dir, agencLuaFilename))
+		}
+		return stacktrace.Propagate(cause, "the previous files in '%s' were put back and Rex was not reloaded", dir)
 	}
 
 	res, err = Install(initPath, luaContent)

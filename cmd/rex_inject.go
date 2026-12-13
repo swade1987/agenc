@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
@@ -71,10 +72,12 @@ func silenceCobraErrors(cmd *cobra.Command) {
 }
 
 // reportRexFailure prints err as the one plain line a person needs and
-// returns it, so the process still exits 1.
+// returns it, so the process still exits 1. It keeps the whole message chain,
+// without Go frames: inject's failures say what was attempted and whether the
+// user's files were put back, and the root cause alone loses that.
 func reportRexFailure(cmd *cobra.Command, err error) error {
 	if err != nil {
-		fmt.Fprintln(cmd.ErrOrStderr(), rexActionFailureMessage(err))
+		fmt.Fprintln(cmd.ErrOrStderr(), strings.Join(strings.Fields(fmt.Sprintf("%#s", err)), " "))
 	}
 	return err
 }
