@@ -675,8 +675,9 @@ check_eq "C-' sent nothing (the capture is unchanged)" "$(capture "${pane2}")" "
 # 7d. The palette falls back to an fzf layer when Rex cannot show its picker
 # ---------------------------------------------------------------------------
 echo "--- 7d. Palette fallback layer ---"
-# rex.ui.pick answers "unsupported" while no connected Rex app can show
-# prompts; the palette action then opens `agenc rex palette` in a layer.
+# Run through `rex do`, rex.ui.pick answers "unsupported" because the CLI
+# client cannot show prompts; the palette action then opens `agenc rex palette`
+# in a layer. (Rex for iOS 1.0.2 shows the native picker instead.)
 # 7b's detachMission moved the mission's block to the pool, so the session is
 # wherever the block is now.
 palette_do() {
