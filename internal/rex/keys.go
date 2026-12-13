@@ -40,15 +40,12 @@ func init() {
 	}
 }
 
-// Case-sensitive shapes of tmux names that Rex cannot express. They are
-// case-sensitive so that ordinary lowercase words such as "kpis" stay text.
-var (
-	functionKeyShape = regexp.MustCompile(`^F[0-9]+$`)
-	keypadKeyShape   = regexp.MustCompile(`^KP.`)
-)
+// functionKeyShape matches tmux function keys. Only F1-F12 have a Rex name, so
+// the rest are refused. It is case-sensitive so a lowercase word stays text.
+var functionKeyShape = regexp.MustCompile(`^F[0-9]+$`)
 
 func unsupportedKey(name string) error {
-	return fmt.Errorf("%w: %q has no Rex equivalent", terminal.ErrUnsupportedKey, name)
+	return fmt.Errorf("%w %q: Rex cannot send it; use a different key, or send the characters as text", terminal.ErrUnsupportedKey, name)
 }
 
 // translateSendKey converts a tmux key name to what Rex must be given to
@@ -60,7 +57,7 @@ func translateSendKey(tmuxName string) (sendItem, error) {
 	if k, ok := namedKeys[strings.ToLower(tmuxName)]; ok {
 		return sendItem{key: k}, nil
 	}
-	if functionKeyShape.MatchString(tmuxName) || keypadKeyShape.MatchString(tmuxName) {
+	if functionKeyShape.MatchString(tmuxName) {
 		return sendItem{}, unsupportedKey(tmuxName)
 	}
 
@@ -82,13 +79,16 @@ func translateSendKey(tmuxName string) (sendItem, error) {
 		if !ctrl {
 			return sendItem{text: "\x1b" + rest}, nil // M-<char>
 		}
-		ck, ok := ctrlChar(rest[0])
+		r, _ := utf8.DecodeRuneInString(rest)
+		ck, ok := ctrlChar(r)
 		if !ok {
 			return sendItem{}, unsupportedKey(tmuxName)
 		}
 		base, ctrl = ck.base, ck.ctrl
 	} else {
-		return sendItem{}, unsupportedKey(tmuxName)
+		// A modifier prefix on something that is not a key ("C-style") is text,
+		// as tmux types it.
+		return sendItem{text: tmuxName}, nil
 	}
 
 	var parts []string
@@ -132,7 +132,7 @@ type ctrlKey struct {
 
 // ctrlChar maps the character in tmux C-<char> to the Rex key producing the
 // same byte.
-func ctrlChar(c byte) (ctrlKey, bool) {
+func ctrlChar(c rune) (ctrlKey, bool) {
 	if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
 		l := strings.ToLower(string(c))
 		switch l {

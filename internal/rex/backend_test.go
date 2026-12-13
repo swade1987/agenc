@@ -407,8 +407,12 @@ func TestSendKeysTranslatesMetaToText(t *testing.T) {
 	if err := newTestBackend(f).SendKeys("block:w1", []string{"M-x", "C-m"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 2 {
-		t.Fatalf("calls = %v", f.calls)
+	want := [][]string{
+		{"--autostart=false", "send", "-b", "block:w1", "--", "\x1bx"},
+		{"--autostart=false", "send-key", "-b", "block:w1", "enter"},
+	}
+	if !reflect.DeepEqual(f.calls, want) {
+		t.Errorf("calls = %q, want %q", f.calls, want)
 	}
 }
 

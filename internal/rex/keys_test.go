@@ -41,7 +41,7 @@ func TestTranslateSendKeyByteEquivalents(t *testing.T) {
 		{"C-^", key("ctrl+6")}, {"C-6", key("ctrl+6")},
 		{"C-?", key("backspace")},
 		// Meta.
-		{"M-x", text("\x1bx")}, {"M-X", text("\x1bX")}, {"M-.", text("\x1b.")}, {"M-1", text("\x1b1")},
+		{"M-x", text("\x1bx")}, {"M-X", text("\x1bX")}, {"M-é", text("\x1bé")}, {"M-.", text("\x1b.")}, {"M-1", text("\x1b1")},
 		{"C-M-x", key("ctrl+alt+x")}, {"M-C-x", key("ctrl+alt+x")}, {"C-M-X", key("ctrl+alt+x")},
 		// Modifiers with named keys.
 		{"C-Left", key("ctrl+left")}, {"M-Left", key("alt+left")}, {"S-Up", key("shift+up")},
@@ -52,6 +52,9 @@ func TestTranslateSendKeyByteEquivalents(t *testing.T) {
 		{"hello", text("hello")}, {"ls -la", text("ls -la")}, {"", text("")}, {"^", text("^")},
 		{"fix the bug", text("fix the bug")}, {"x", text("x")}, {"kpis", text("kpis")},
 		{"f13", text("f13")}, {"c-c", text("c-c")},
+		// Modifier-looking or KP-looking words that are not keys are text, as in tmux.
+		{"C-style", text("C-style")}, {"S-Mart", text("S-Mart")}, {"M-foo", text("M-foo")},
+		{"KPI", text("KPI")}, {"KPIs", text("KPIs")}, {"KPMG", text("KPMG")}, {"KPfoo", text("KPfoo")},
 	}
 	for _, tt := range tests {
 		got, err := translateSendKey(tt.in)
@@ -66,7 +69,7 @@ func TestTranslateSendKeyByteEquivalents(t *testing.T) {
 }
 
 func TestTranslateSendKeyRefusesInexpressible(t *testing.T) {
-	for _, in := range []string{"C-'", "C-.", "C--", "S-a", "F13", "F24", "KPfoo", "C-", "M-", "S-", "C-M-", "M-foo", "C-0"} {
+	for _, in := range []string{"C-'", "C-.", "C--", "S-a", "F13", "F24", "C-", "M-", "S-", "C-M-", "C-0"} {
 		_, err := translateSendKey(in)
 		if !errors.Is(err, terminal.ErrUnsupportedKey) {
 			t.Errorf("translateSendKey(%q) error = %v, want ErrUnsupportedKey", in, err)
@@ -74,6 +77,9 @@ func TestTranslateSendKeyRefusesInexpressible(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), `"`+in+`"`) {
 			t.Errorf("translateSendKey(%q) message %q does not quote the name", in, err.Error())
+		}
+		if !strings.Contains(err.Error(), "Rex cannot send it; use a different key, or send the characters as text") {
+			t.Errorf("translateSendKey(%q) message %q lacks the remedy", in, err.Error())
 		}
 	}
 }
