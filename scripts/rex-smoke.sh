@@ -21,7 +21,7 @@
 # The CLI runs inside a block of the caller session through `rex run -s
 # <caller>`, so it carries REX_BLOCK exactly as a user's command would.
 #
-# Sections 7a-7c check the keybindings. `agenc rex inject` writes agenc.lua
+# Sections 7a-7d check the keybindings. `agenc rex inject` writes agenc.lua
 # under _test-env/rex (REX_CONFIG points there; under AGENC_TEST_ENV inject
 # refuses anything outside the test env and never reloads Rex), and each key's
 # action runs through `rex do agenc.lua --action ...`, as Rex runs it for a key
@@ -670,6 +670,63 @@ agenct mission send-keys "${short2}" "C-'" >/dev/null 2>&1
 check_eq "send-keys C-' exits 1" "$?" "1"
 sleep 1
 check_eq "C-' sent nothing (the capture is unchanged)" "$(capture "${pane2}")" "${capture_before}"
+
+# ---------------------------------------------------------------------------
+# 7d. The palette falls back to an fzf layer when Rex cannot show its picker
+# ---------------------------------------------------------------------------
+echo "--- 7d. Palette fallback layer ---"
+# rex.ui.pick answers "unsupported" while no connected Rex app can show
+# prompts; the palette action then opens `agenc rex palette` in a layer.
+# 7b's detachMission moved the mission's block to the pool, so the session is
+# wherever the block is now.
+palette_do() {
+    bounded 60 rex --autostart=false do "${agenc_lua_filepath}" --action agenc_palette -s "$(block_session "${pane2}")" -b "${pane2}" \
+        >/dev/null 2>"${work_dirpath}/palette_do.err"
+}
+before="$(window_blocks "${window2}")"
+palette_do
+palette_status="$?"
+check_eq "agenc_palette exits 0" "${palette_status}" "0"
+[ "${palette_status}" -eq 0 ] || echo "INFO: palette_do stderr: $(cat "${work_dirpath}/palette_do.err")"
+wait_until 10 has_floating "${window2}"
+check "agenc_palette opened a floating layer in the mission's window" has_floating "${window2}"
+palette_layer="$(floating_block "${window2}")"
+palette_shows() { text_has "$(capture "${palette_layer}")" 'Side Shell'; }
+wait_until 10 palette_shows
+check "the layer lists the palette (Side Shell)" palette_shows
+check "the layer's key column has no tmux 'prefix'" not text_has "$(capture "${palette_layer}")" 'prefix'
+echo "INFO: palette layer capture:"; capture "${palette_layer}" | head -12 | sed 's/^/INFO:   /'
+# Where the layer's process runs: its HOME and whether stdin is a terminal.
+layer_pid="$(block_pid "${palette_layer}")"
+echo "INFO: layer process pid=${layer_pid} tty='$(ps -o tty= -p "${layer_pid}" 2>/dev/null | tr -d ' ')'"
+echo "INFO: layer HOME='$(ps eww -o command= -p "${layer_pid}" 2>/dev/null | tr ' ' '\n' | sed -n 's/^HOME=//p' | head -1)'"
+rexc send -b "${palette_layer}" -- "Side Shell" >/dev/null
+sleep 0.5
+rexc send-key -b "${palette_layer}" enter >/dev/null
+wait_until 10 not has_floating "${window2}"
+check "choosing Side Shell closes the layer" not has_floating "${window2}"
+side_appeared() { [ -n "$(new_block "${window2}" "${before}")" ]; }
+wait_until 10 side_appeared
+side_block="$(new_block "${window2}" "${before}")"
+check "choosing Side Shell made a split in the mission's window" text_has "${side_block}" '^block:'
+wait_until 10 side_in_agent_dir
+check_eq_nonempty "the split's directory is the mission's agent directory (the caller's block reached dispatch)" "$(block_cwd "${side_block}")" "${mission2_agent_dirpath}"
+rexc block close "${side_block}" >/dev/null 2>&1
+if has_floating "${window2}"; then rexc block close "$(floating_block "${window2}")" >/dev/null 2>&1; fi
+
+# Escape closes the layer and dispatches nothing.
+before="$(window_blocks "${window2}")"
+palette_do
+check_eq "agenc_palette exits 0 the second time" "$?" "0"
+wait_until 10 has_floating "${window2}"
+palette_layer="$(floating_block "${window2}")"
+wait_until 10 palette_shows
+rexc send-key -b "${palette_layer}" escape >/dev/null
+wait_until 10 not has_floating "${window2}"
+check "escape closes the palette layer" not has_floating "${window2}"
+sleep 1
+check_eq "escape added no block" "$(window_blocks "${window2}")" "${before}"
+if has_floating "${window2}"; then rexc block close "$(floating_block "${window2}")" >/dev/null 2>&1; fi
 
 report_timeouts "${timeouts_filepath}"
 echo ""

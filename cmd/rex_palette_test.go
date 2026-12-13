@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -123,6 +124,7 @@ func TestRexPaletteInLayerCancelIsSilent(t *testing.T) {
 
 func TestRexPaletteInLayerShowsErrorsAndWaits(t *testing.T) {
 	rexTestDirpath(t, "")
+	wantMsg := map[string]string{"fzf missing": "fzf is not on the PATH", "dispatch fails": "split refused"}
 	for name, setup := range map[string]func(h *rexPaletteHarness){
 		"fzf missing": func(h *rexPaletteHarness) {
 			h.p.pick = func([]config.ResolvedPaletteCommand, int) (string, error) {
@@ -142,8 +144,44 @@ func TestRexPaletteInLayerShowsErrorsAndWaits(t *testing.T) {
 		if h.waited != 1 {
 			t.Errorf("%s: waited %d times, want 1", name, h.waited)
 		}
-		if !strings.Contains(h.stderr.String(), "\n") || strings.Contains(h.stderr.String(), ".go:") {
-			t.Errorf("%s: stderr = %q, want one plain line", name, h.stderr.String())
+		lines := strings.Split(strings.TrimSuffix(h.stderr.String(), "\n"), "\n")
+		if len(lines) != 2 || lines[0] != wantMsg[name] || lines[1] != "Press Enter to close." {
+			t.Errorf("%s: stderr = %q, want %q then the Enter prompt", name, h.stderr.String(), wantMsg[name])
+		}
+		if strings.Contains(h.stderr.String(), ".go:") || strings.Contains(h.stderr.String(), "goroutine") {
+			t.Errorf("%s: stderr has stack-frame text: %q", name, h.stderr.String())
 		}
 	}
+}
+
+func TestRexPaletteLineShowsRexKeys(t *testing.T) {
+	cases := []struct {
+		binding, want string
+	}{
+		{"-n C-p", "(ctrl+p)"},
+		{"-T agenc x", ""},
+		{"x", ""},
+	}
+	for _, c := range cases {
+		entry := config.ResolvedPaletteCommand{Name: "n", Title: "Side Shell", Description: "d", TmuxKeybinding: c.binding}
+		line := formatRexPaletteEntryLineForPicker(entry)
+		plain := plainRexDisplayTitle(entry)
+		if strings.Contains(line, "prefix") || strings.Contains(plain, "prefix") || strings.Contains(line, "C-p") {
+			t.Errorf("%q: tmux notation leaked: %q / %q", c.binding, line, plain)
+		}
+		if c.want != "" && (!strings.Contains(line, c.want) || !strings.HasSuffix(plain, c.want)) {
+			t.Errorf("%q: line %q / plain %q lack %q", c.binding, line, plain, c.want)
+		}
+		if c.want == "" && plain != "Side Shell" {
+			t.Errorf("%q: plain title = %q, want bare title", c.binding, plain)
+		}
+		// fzf strips ANSI, so the selected text must start with the plain title.
+		if !strings.HasPrefix(stripAnsiForTest(line), plain) {
+			t.Errorf("%q: plain title %q is not a prefix of the stripped line %q", c.binding, plain, stripAnsiForTest(line))
+		}
+	}
+}
+
+func stripAnsiForTest(s string) string {
+	return regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString(s, "")
 }

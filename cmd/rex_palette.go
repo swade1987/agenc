@@ -162,6 +162,43 @@ func (p rexPalette) pickAndDispatch(block, session string) error {
 	return p.dispatch(name, block, session)
 }
 
+// rexKeySuffix is the entry's key as Rex binds it, "ctrl+p", the same text the
+// native picker shows as an item's detail; empty when tmux's binding has no Rex
+// equivalent (a prefix chord, say).
+func rexKeySuffix(entry config.ResolvedPaletteCommand) string {
+	if entry.TmuxKeybinding == "" {
+		return ""
+	}
+	key, err := rex.BindingKey(entry.TmuxKeybinding)
+	if err != nil {
+		return ""
+	}
+	return key
+}
+
+// plainRexDisplayTitle is the entry's title as fzf returns it once it strips
+// the colour: the title and, when it has one, the Rex key.
+func plainRexDisplayTitle(entry config.ResolvedPaletteCommand) string {
+	title := stripVariationSelectors(entry.Title)
+	if key := rexKeySuffix(entry); key != "" {
+		title += fmt.Sprintf(" (%s)", key)
+	}
+	return title
+}
+
+// formatRexPaletteEntryLineForPicker is formatPaletteEntryLineForPicker with
+// Rex key names in place of tmux's.
+func formatRexPaletteEntryLineForPicker(entry config.ResolvedPaletteCommand) string {
+	line := fmt.Sprintf("%s%s%s", ansiBold, stripVariationSelectors(entry.Title), ansiReset)
+	if key := rexKeySuffix(entry); key != "" {
+		line += fmt.Sprintf(" %s(%s)%s", ansiLightBlue, key, ansiReset)
+	}
+	if entry.Description != "" {
+		line += fmt.Sprintf("  %s—  %s%s", ansiDarkGray, entry.Description, ansiReset)
+	}
+	return line
+}
+
 // pickWithFzf lists entries in fzf the way the tmux palette does and returns
 // the chosen command's name. Esc, Ctrl-C and no match (exit 130 or 1) cancel.
 func pickWithFzf(entries []config.ResolvedPaletteCommand, unread int) (string, error) {
@@ -170,7 +207,7 @@ func pickWithFzf(entries []config.ResolvedPaletteCommand, unread int) (string, e
 	}
 	var input strings.Builder
 	for _, entry := range entries {
-		fmt.Fprintln(&input, formatPaletteEntryLineForPicker(entry))
+		fmt.Fprintln(&input, formatRexPaletteEntryLineForPicker(entry))
 	}
 	fzfArgs := []string{"--ansi", "--no-multi", "--prompt=  ", "--layout=reverse", "--no-info", "--delimiter", "—", "--nth", "1"}
 	if unread > 0 {
@@ -192,7 +229,7 @@ func pickWithFzf(entries []config.ResolvedPaletteCommand, unread int) (string, e
 		selected = selected[:idx]
 	}
 	for _, entry := range entries {
-		if plainDisplayTitle(entry) == selected {
+		if plainRexDisplayTitle(entry) == selected {
 			return entry.Name, nil
 		}
 	}
