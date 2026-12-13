@@ -668,6 +668,87 @@ fi
 rm -f "${rex_probe_filepath}"
 
 echo ""
+echo "--- Rex inject and uninject (test env) ---"
+# Every Rex config here lives inside the test env, through REX_CONFIG. Under
+# AGENC_TEST_ENV inject refuses any other path and never reloads Rex, so the
+# user's real Rex config and server are never touched.
+rex_cfg_dirpath="${test_env_dirpath}/rex"
+rex_init_filepath="${rex_cfg_dirpath}/init.lua"
+rex_lua_filepath="${rex_cfg_dirpath}/agenc.lua"
+rm -rf "${rex_cfg_dirpath}"
+mkdir -p "${rex_cfg_dirpath}"
+printf -- '-- e2e user line\n' > "${rex_init_filepath}"
+cp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
+
+total=$((total + 1))
+printf "  %-50s " "rex inject without REX_CONFIG is refused..."
+rex_output=""
+rex_exit=0
+rex_output="$(env -u REX_CONFIG -u XDG_CONFIG_HOME "${agenc_test}" rex inject 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -eq 1 ] && text_matches "${rex_output}" -F -- "AGENC_TEST_ENV"; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected 1 naming AGENC_TEST_ENV)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
+run_test_output_contains "rex inject adds the block to a test-env init.lua" \
+    "Added the AgenC block to .*/rex/init.lua" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject
+
+run_test_output_contains "rex inject wrote agenc.lua with AgenC's header" \
+    "^-- AgenC keybindings for Rex$" \
+    cat "${rex_lua_filepath}"
+
+cp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.first"
+cp "${rex_lua_filepath}" "${test_env_dirpath}/rex-lua.first"
+
+run_test_output_contains "rex inject again finds the block in place" \
+    "The AgenC block is already in" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject
+
+run_test "rex inject again leaves init.lua byte-identical" \
+    0 \
+    cmp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.first"
+
+run_test "rex inject again leaves agenc.lua byte-identical" \
+    0 \
+    cmp "${rex_lua_filepath}" "${test_env_dirpath}/rex-lua.first"
+
+run_test_output_lacks "rex inject never reloads Rex under the test env" \
+    "Reloaded the Rex config" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject
+
+run_test_output_contains "rex uninject removes the block" \
+    "Removed the AgenC block from" \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex uninject
+
+run_test "rex uninject restores init.lua byte for byte" \
+    0 \
+    cmp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
+
+run_test "rex uninject deletes agenc.lua" \
+    1 \
+    test -e "${rex_lua_filepath}"
+
+printf -- '-- not AgenC\n' > "${rex_lua_filepath}"
+run_test "rex inject refuses an agenc.lua it did not write" \
+    1 \
+    env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject
+
+run_test_output_contains "the refused agenc.lua is untouched" \
+    "^-- not AgenC$" \
+    cat "${rex_lua_filepath}"
+
+run_test "the refused inject left init.lua untouched" \
+    0 \
+    cmp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
+
+rm -rf "${rex_cfg_dirpath}" "${test_env_dirpath}/rex-init.before" "${test_env_dirpath}/rex-init.first" "${test_env_dirpath}/rex-lua.first"
+
+echo ""
 echo "--- Sleep mode (requires server) ---"
 run_test_output_contains "sleep ls shows empty initially" \
     "No sleep windows configured" \
@@ -3285,6 +3366,19 @@ run_test_output_has_no_ansi "config repoConfig ls emits no ANSI" \
 run_test_output_has_no_ansi "rex palette-items emits no ANSI" \
     '"id":"showNotifications"' \
     "${agenc_test}" rex palette-items --
+
+# inject creates init.lua in an empty test-env directory and uninject deletes
+# it again, so each pattern proves the command did its real work.
+rex_ansi_init_filepath="${test_env_dirpath}/rex-ansi/init.lua"
+rm -rf "${test_env_dirpath}/rex-ansi"
+run_test_output_has_no_ansi "rex inject emits no ANSI" \
+    "Created .*/rex-ansi/init.lua holding only the AgenC block" \
+    env REX_CONFIG="${rex_ansi_init_filepath}" "${agenc_test}" rex inject
+
+run_test_output_has_no_ansi "rex uninject emits no ANSI" \
+    "Deleted .*/rex-ansi/init.lua" \
+    env REX_CONFIG="${rex_ansi_init_filepath}" "${agenc_test}" rex uninject
+rm -rf "${test_env_dirpath}/rex-ansi"
 
 if [ -n "${model_short_id}" ]; then
     run_test_output_has_no_ansi "mission inspect emits no ANSI" \

@@ -1,9 +1,9 @@
 // Package terminal defines Backend, the interface through which the AgenC
 // server performs mission pane and window operations. tmux is the first
 // implementation; the interface exists so another terminal backend can follow
-// without that server code changing. Keybinding installation
-// (internal/server/keybindings_writer.go) still calls the tmux package
-// directly and is handled with keybindings in M4.
+// without that server code changing. Keybinding installation is not part of
+// Backend: internal/server/keybindings_writer.go writes tmux's file, and
+// "agenc rex inject" (internal/rex/install.go) installs Rex's agenc.lua.
 package terminal
 
 import "errors"

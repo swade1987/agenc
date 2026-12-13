@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/rex"
 	"github.com/odyssey/agenc/internal/tmux"
 )
 
@@ -112,6 +113,9 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	if isTmuxKeybindingKey(key) {
 		if err := tmux.RefreshKeybindings(agencDirpath); err != nil {
 			fmt.Printf("Warning: failed to reload tmux keybindings: %v\n", err)
+		}
+		if err := rex.RefreshIfInstalled(agencDirpath); err != nil {
+			fmt.Printf("Warning: failed to reload Rex keybindings: %v\n", err)
 		}
 	}
 
