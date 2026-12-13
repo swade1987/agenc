@@ -75,21 +75,25 @@ Quickstart
 ### Install (MacOS)
 
 ```bash
-brew tap mieubrisse/agenc
-brew install agenc
+brew install swade1987/tap/agenc
 ```
 
-This automatically installs required dependencies (`gh`, `fzf`, `tmux`).
+Use the fully qualified name: Homebrew adds the [swade1987/tap](https://github.com/swade1987/homebrew-tap) tap and builds AgenC from the release's source. This also installs the required dependencies (`gh`, `fzf`, `tmux`).
+
+**Coming from upstream's tap (`mieubrisse/agenc`)?** Switch taps, then restart the AgenC server so it runs the new build:
+
+```bash
+brew uninstall agenc
+brew untap mieubrisse/agenc
+brew install swade1987/tap/agenc
+agenc server restart
+```
+
+Until the restart, AgenC warns `Server is running <old> but CLI is <new>`. Your missions, repos and config carry over. Going back to upstream's build afterwards is not tested.
 
 ### Install (Linux)
 
-```bash
-echo "deb [trusted=yes] https://apt.fury.io/mieubrisse/ * *" | sudo tee /etc/apt/sources.list.d/agenc.list
-sudo apt update
-sudo apt install agenc
-```
-
-You'll also need to install the dependencies manually:
+Download the `linux` archive for your architecture from the [latest release](https://github.com/swade1987/agenc/releases/latest), unpack it and put `agenc` on your `PATH`. Then install the dependencies:
 
 ```bash
 sudo apt install gh fzf tmux
