@@ -632,6 +632,20 @@ else
     failed=$((failed + 1))
 fi
 
+total=$((total + 1))
+printf "  %-50s " "rex palette without a block needs a terminal tab..."
+rex_output=""
+rex_exit=0
+rex_output="$("${agenc_test}" rex palette 2>&1)" || rex_exit=$?
+if [ "${rex_exit}" -eq 1 ] && text_matches "${rex_output}" -F -- "can only run from a terminal tab in Rex" && ! text_matches "${rex_output}" -e 'goroutine' -e '\.go:'; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${rex_exit}, expected 1 with the needs-a-tab line and no stack frames)"
+    echo "    Output: ${rex_output}" | head -5
+    failed=$((failed + 1))
+fi
+
 run_test "rex dispatch -- --help is a command name, not a flag" \
     1 \
     "${agenc_test}" rex dispatch --block "${rex_no_block}" -- --help

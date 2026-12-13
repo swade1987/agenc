@@ -464,3 +464,29 @@ func TestGeneratedLuaPaletteHandlesPickReasons(t *testing.T) {
 		t.Error("palette still returns silently on every nil pick, hiding busy/no_client/timeout")
 	}
 }
+
+// TestGeneratedLuaPaletteFallsBackToLayer pins the fallback for apps that
+// cannot show rex.ui.pick: "unsupported" and "no_client" run `agenc rex
+// palette` (an fzf layer) after the silent cancel and before the raise.
+func TestGeneratedLuaPaletteFallsBackToLayer(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	cancelled := strings.Index(code, `if why == "cancelled" then`)
+	fallback := strings.Index(code, `if why == "unsupported" or why == "no_client" then`)
+	runPalette := strings.Index(code, `run(argv(ctx, "palette"), 10)`)
+	raise := strings.Index(code, `error(table.concat(msg), 0)`)
+	if cancelled < 0 || fallback < 0 || runPalette < 0 || raise < 0 {
+		t.Fatalf("missing piece: cancelled=%d fallback=%d run=%d raise=%d", cancelled, fallback, runPalette, raise)
+	}
+	if !(cancelled < fallback && fallback < runPalette && runPalette < raise) {
+		t.Errorf("order wrong: cancelled=%d fallback=%d run=%d raise=%d", cancelled, fallback, runPalette, raise)
+	}
+	cancelBlock := code[cancelled:fallback]
+	if !strings.Contains(cancelBlock, "return") {
+		t.Error("cancelled no longer returns before the fallback")
+	}
+	for _, reason := range []string{"timeout", "busy", "failed"} {
+		if strings.Contains(code[fallback:runPalette], reason) {
+			t.Errorf("fallback condition mentions %q", reason)
+		}
+	}
+}

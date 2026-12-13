@@ -200,11 +200,18 @@ local function palette(ctx)
   end
   -- rex.ui.pick returns the chosen item's id, or nil, a reason and, for
   -- "failed" only, a detail. A cancel is the person's own choice and stays
-  -- silent; any other reason (timeout, no_client, unsupported, busy, failed)
-  -- is raised so whoever pressed the key sees why nothing happened.
+  -- silent; unsupported and no_client fall back to an fzf layer; any other
+  -- reason (timeout, busy, failed) is raised so whoever pressed the key sees
+  -- why nothing happened.
   local choice, why, detail = rex.ui.pick{title = data.title or "AgenC", placeholder = "Search AgenC commands", items = data.items or {}}
   if choice == nil then
     if why == "cancelled" then
+      return
+    end
+    -- The shipped Rex apps cannot show prompts yet. Open an fzf picker in a
+    -- floating layer instead; every other reason is still raised below.
+    if why == "unsupported" or why == "no_client" then
+      run(argv(ctx, "palette"), 10)
       return
     end
     local msg = {"AgenC palette got no answer: ", tostring(why)}

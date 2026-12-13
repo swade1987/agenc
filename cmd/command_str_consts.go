@@ -115,9 +115,10 @@ const (
 	noFocusFlagName  = "no-focus"
 	envFlagName      = "env"
 
-	// rex palette-items / rex dispatch flags
+	// rex palette-items / rex dispatch / rex palette flags
 	rexBlockFlagName   = "block"
 	rexSessionFlagName = "session"
+	inLayerFlagName    = "in-layer"
 
 	// mission reload flags
 	asyncFlagName = "async"

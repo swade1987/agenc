@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
 
+	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/rex"
 )
 
@@ -62,15 +64,7 @@ func runRexPaletteItems(cmd *cobra.Command, args []string) error {
 	if rexPaletteItemsBlock != "" {
 		missionUUID = resolveMissionUUIDForPane(rexPaletteItemsBlock)
 	}
-	unread := 0
-	if client, err := serverClient(); err == nil {
-		// Best effort, as in the tmux palette header: the palette must still
-		// open when the server is down.
-		if count, err := client.CountUnreadNotifications(); err == nil {
-			unread = count
-		}
-	}
-	out, err := renderRexPaletteItems(missionUUID, unread)
+	out, err := renderRexPaletteItems(missionUUID, rexUnreadCount())
 	if err != nil {
 		failRexAction(err)
 	}
@@ -80,20 +74,44 @@ func runRexPaletteItems(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// rexPaletteEntries is the palette as Rex can run it: buildPaletteEntries
+// without the commands planned unsupported. Both the native picker's items and
+// the fzf layer list exactly this set.
+func rexPaletteEntries(callingMissionUUID string) ([]config.ResolvedPaletteCommand, error) {
+	entries, err := buildPaletteEntries(callingMissionUUID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(entries, func(e config.ResolvedPaletteCommand) bool {
+		return rex.PlanFor(e).Kind == rex.PlanUnsupported
+	}), nil
+}
+
+// rexUnreadCount is the unread-notification count, best effort as in the tmux
+// palette header: the palette must still open when the server is down.
+func rexUnreadCount() int {
+	client, err := serverClient()
+	if err != nil {
+		return 0
+	}
+	count, err := client.CountUnreadNotifications()
+	if err != nil {
+		return 0
+	}
+	return count
+}
+
 // renderRexPaletteItems builds the palette-items JSON. Every string, including
 // user-configured titles, goes through encoding/json, which escapes quotes,
 // backslashes and every control byte (ESC included), so the output is valid
 // JSON with no raw escape byte whatever a title holds.
 func renderRexPaletteItems(callingMissionUUID string, unread int) ([]byte, error) {
-	entries, err := buildPaletteEntries(callingMissionUUID)
+	entries, err := rexPaletteEntries(callingMissionUUID)
 	if err != nil {
 		return nil, err
 	}
 	result := rexPaletteItems{Title: rexPaletteTitle(unread), Items: []rexPaletteItem{}}
 	for _, entry := range entries {
-		if rex.PlanFor(entry).Kind == rex.PlanUnsupported {
-			continue
-		}
 		item := rexPaletteItem{ID: entry.Name, Title: entry.Title, Subtitle: entry.Description}
 		if entry.TmuxKeybinding != "" {
 			if key, err := rex.BindingKey(entry.TmuxKeybinding); err == nil {
