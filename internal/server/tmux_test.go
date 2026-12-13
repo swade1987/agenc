@@ -201,3 +201,69 @@ func TestReconcileTitleUsesLiveStateUnderConcurrency(t *testing.T) {
 		}
 	}
 }
+
+// A wrapper that is running but whose status read fails (socket not
+// listening, timeout) must not cost the tab its emoji: the reconcile leaves
+// the existing title alone rather than renaming it without status.
+func TestReconcileTitleRexLiveWrapperFailedReadKeepsTitle(t *testing.T) {
+	s, fake, mission, paneID := newTitleTestMission(t, true)
+	// The PID file names this test process, which is running, but nothing
+	// listens on the wrapper socket, so the status read fails.
+	if err := os.MkdirAll(config.GetMissionDirpath(s.agencDirpath, mission.ID), 0o755); err != nil {
+		t.Fatalf("failed to create mission dir: %v", err)
+	}
+	pidFilepath := config.GetMissionPIDFilepath(s.agencDirpath, mission.ID)
+	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		t.Fatalf("failed to write pid file: %v", err)
+	}
+	existing := "🔴  🦀 " + mission.ShortID
+	fake.Titles[paneID] = existing
+
+	s.reconcileTmuxWindowTitle(mission.ID)
+
+	if got := fake.Titles[paneID]; got != existing {
+		t.Errorf("title = %q after a failed status read, want it left as %q", got, existing)
+	}
+}
+
+// A title body that itself carries a status emoji would make the tab show two
+// statuses, one of them false. Under Rex the status emoji are stripped from
+// the body; the composed title carries exactly the live one.
+func TestReconcileTitleRexStripsStatusEmojiFromBody(t *testing.T) {
+	s, fake, mission, paneID := newTitleTestMission(t, true)
+	startStubWrapper(t, s, mission.ID, "idle")
+	session, err := s.db.CreateSession(mission.ID, "sess-spoof")
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if err := s.db.UpdateSessionAgencCustomTitle(session.ID, "🔴 urgent 🟡 fix 🟢"); err != nil {
+		t.Fatalf("UpdateSessionAgencCustomTitle failed: %v", err)
+	}
+
+	s.reconcileTmuxWindowTitle(mission.ID)
+
+	want := "🟢  🦀 urgent fix"
+	if got := fake.Titles[paneID]; got != want {
+		t.Errorf("SetTitle got %q, want %q", got, want)
+	}
+}
+
+// Under tmux the title body is untouched, status emoji included, so tmux
+// titles stay byte-identical.
+func TestReconcileTitleTmuxKeepsStatusEmojiInBody(t *testing.T) {
+	s, fake, mission, paneID := newTitleTestMission(t, false)
+	session, err := s.db.CreateSession(mission.ID, "sess-tmux")
+	if err != nil {
+		t.Fatalf("CreateSession failed: %v", err)
+	}
+	if err := s.db.UpdateSessionAgencCustomTitle(session.ID, "🔴 urgent"); err != nil {
+		t.Fatalf("UpdateSessionAgencCustomTitle failed: %v", err)
+	}
+
+	s.reconcileTmuxWindowTitle(mission.ID)
+
+	want := truncateTitle(prependEmoji("🦀", "🔴 urgent"), maxTmuxWindowTitleLen)
+	if got := fake.Titles[paneID]; got != want {
+		t.Errorf("SetTitle got %q, want %q", got, want)
+	}
+}

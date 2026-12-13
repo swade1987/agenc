@@ -223,10 +223,12 @@ agenc server stop
 
 **Status emoji under Rex.** Each mission's tab name starts with a status emoji, for example `🔴  🦀 fix the login bug`:
 
-- 🔴 Claude needs the user: a permission prompt, or a question it is waiting on.
+- 🔴 Claude needs the user: a permission or input dialog.
 - 🟡 Claude is working, which includes waiting out a usage limit.
 - 🟢 Claude finished its turn and is waiting for the next prompt.
-- No emoji means the mission's wrapper is not running, or its status could not be read.
+- No emoji means the mission's wrapper is not running.
+
+Missions started before upgrading AgenC do not report status; reload them (`agenc mission reload`) to get live status.
 
 The emoji shows in the Rex Mac and iPhone apps. Under tmux, tab names carry no status emoji; tmux keeps its tab colours.
 

@@ -3,7 +3,10 @@ package wrapper
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
+
+	"github.com/odyssey/agenc/internal/server"
 )
 
 // statusReporter tells the server each time the wrapper's Claude state
@@ -15,13 +18,20 @@ import (
 // Report is called from handleClaudeUpdate with stateMu held, and the server's
 // reconcile reads /status under that same lock, so Report never blocks and
 // never does I/O: it records the latest state and wakes the one sender
-// goroutine (Run). That goroutine sends in order, drops a state equal to the
-// last one delivered, and coalesces whatever piled up while a send was in
-// flight into a single send. A failed send stays pending until the next
-// heartbeat calls RetryIfPending.
+// goroutine (Run). That goroutine sends in order and coalesces whatever piled
+// up while a send was in flight into a single send. A Report that repeats the
+// latest state marks nothing dirty, so a PostToolUse storm makes one send. A
+// failed send stays pending until the next heartbeat calls RetryIfPending.
 //
-// A nil *statusReporter is a valid no-op, which is what a headless mission and
-// a wrapper whose reporter never started get.
+// Pending work is tracked as "dirty since the last send started", not as
+// "latest differs from delivered". The server answers a notify and then
+// reconciles asynchronously from the live state, so it can display a state
+// this reporter never delivered: an A, B, A sequence during an in-flight send
+// of A would compare equal to delivered and be skipped, leaving the title on
+// B. Every real change therefore gets a send whose reconcile starts after it.
+//
+// A nil *statusReporter is a valid no-op, which is what a tmux or headless
+// wrapper gets (see newStatusReporterForPane).
 type statusReporter struct {
 	notify func() error
 	logger *slog.Logger
@@ -31,15 +41,35 @@ type statusReporter struct {
 	wake chan struct{}
 
 	mu sync.Mutex
-	// latest is the most recent state passed to Report.
-	latest string
-	// delivered is the last state the server acknowledged; hasDelivered is
-	// false until the first successful send.
-	delivered    string
-	hasDelivered bool
-	// failed is true when the most recent send returned an error.
+	// latest is the most recent state passed to Report; hasReported is false
+	// until the first Report.
+	latest      string
+	hasReported bool
+	// dirty is true when a Report changed latest after the most recent send
+	// started.
+	dirty bool
+	// delivered is the last state the server acknowledged.
+	delivered string
+	// failed is true when the most recent send returned an error other than
+	// a 404.
 	failed bool
+	// loggedNotFound is true once a 404 has been logged, so it is logged once.
+	loggedNotFound bool
 }
+
+// newStatusReporterForPane returns a reporter only for a wrapper running in a
+// Rex block (paneID "block:<uuid>"), and nil otherwise. tmux titles carry no
+// status, so a tmux or headless wrapper has nothing to report.
+func newStatusReporterForPane(paneID string, notify func() error, logger *slog.Logger) *statusReporter {
+	if !strings.HasPrefix(paneID, rexBlockIDPrefix) {
+		return nil
+	}
+	return newStatusReporter(notify, logger)
+}
+
+// rexBlockIDPrefix starts every Rex block ID, the pane ID a wrapper under Rex
+// reports (see paneIDFromEnv).
+const rexBlockIDPrefix = "block:"
 
 func newStatusReporter(notify func() error, logger *slog.Logger) *statusReporter {
 	return &statusReporter{
@@ -52,18 +82,20 @@ func newStatusReporter(notify func() error, logger *slog.Logger) *statusReporter
 // Report records state as the wrapper's current Claude state and wakes the
 // sender. Safe to call with stateMu held.
 //
-// It always wakes the sender rather than comparing against delivered here:
-// delivered only moves once an in-flight send returns, so a return to the
-// last delivered state during that send would look like no change and never
-// be sent, leaving the server on the in-flight state. sendLatest does the
-// dedupe after the send has settled, and the 1-slot wake channel keeps a
-// PostToolUse storm to at most one extra wake-up.
+// A state equal to the latest one marks nothing dirty, so repeats cost no
+// send. A change marks the reporter dirty even when it returns to the last
+// delivered state, because the server may have displayed an intermediate
+// state in between (see the type comment).
 func (r *statusReporter) Report(state string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
+	if !r.hasReported || state != r.latest {
+		r.dirty = true
+	}
 	r.latest = state
+	r.hasReported = true
 	r.mu.Unlock()
 	r.signal()
 }
@@ -87,6 +119,9 @@ func (r *statusReporter) RetryIfPending() {
 // sends after that, so a wrapper that is exiting reports nothing — a reload's
 // old wrapper must not overwrite the state its replacement reports.
 func (r *statusReporter) Run(ctx context.Context) {
+	if r == nil {
+		return
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -100,13 +135,16 @@ func (r *statusReporter) Run(ctx context.Context) {
 	}
 }
 
-// sendLatest sends once if the latest state has not been delivered.
+// sendLatest sends once if a change is pending or the last send failed.
+// dirty is cleared before notify runs, so a Report during the send marks it
+// dirty again and earns a send of its own.
 func (r *statusReporter) sendLatest() {
 	r.mu.Lock()
-	if r.hasDelivered && !r.failed && r.latest == r.delivered {
+	if !r.dirty && !r.failed {
 		r.mu.Unlock()
 		return
 	}
+	r.dirty = false
 	state := r.latest
 	r.mu.Unlock()
 
@@ -114,6 +152,17 @@ func (r *statusReporter) sendLatest() {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if server.IsNotFound(err) {
+		// The server has no status-changed route (it predates this feature)
+		// or no such mission. A retry cannot succeed, so count it delivered.
+		r.failed = false
+		r.delivered = state
+		if !r.loggedNotFound {
+			r.loggedNotFound = true
+			r.logger.Info("Server does not accept status-change notifications; not retrying", "error", err)
+		}
+		return
+	}
 	if err != nil {
 		r.failed = true
 		r.logger.Warn("Failed to notify server of Claude status change", "state", state, "error", err)
@@ -121,7 +170,6 @@ func (r *statusReporter) sendLatest() {
 	}
 	r.failed = false
 	r.delivered = state
-	r.hasDelivered = true
 }
 
 func (r *statusReporter) signal() {

@@ -246,8 +246,9 @@ func (w *Wrapper) setupRun(isResume bool) (*runResources, func(), error) {
 
 	// Build the status reporter before any goroutine that reads
 	// w.statusReporter starts: the heartbeat loop calls RetryIfPending on it.
-	// It reports Claude state transitions to the server.
-	w.statusReporter = newStatusReporter(func() error {
+	// It reports Claude state transitions to the server, and exists only in a
+	// Rex block; under tmux it is nil, and every call on it is a no-op.
+	w.statusReporter = newStatusReporterForPane(w.tmuxPaneID, func() error {
 		return w.client.NotifyStatusChanged(w.missionID)
 	}, w.logger)
 	go w.statusReporter.Run(ctx)

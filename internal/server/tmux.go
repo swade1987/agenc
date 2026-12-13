@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -61,8 +62,20 @@ func (s *Server) reconcileTmuxWindowTitle(missionID string) {
 	status := ""
 	hasPane := mission.TmuxPane != nil && *mission.TmuxPane != ""
 	if hasPane && s.terminal.TitleCarriesStatus() {
-		if state := s.queryWrapperClaudeState(missionID); state != nil {
-			status = statusEmoji(*state)
+		// A body carrying a status emoji would show a second, false status.
+		bestTitle = stripStatusEmoji(bestTitle)
+		wrapperStatus, err := s.queryWrapperStatus(missionID, wrapperQueryTimeout)
+		switch {
+		case errors.Is(err, errWrapperNotRunning):
+			// No wrapper, so no status: the title carries none.
+		case err != nil:
+			// The wrapper is running but its state could not be read. Renaming
+			// now would wipe the emoji the tab already shows, so keep it; the
+			// next notify or reconcile will read the state again.
+			s.logger.Printf("Tmux reconcile [%s]: keeping title, status read failed: %v", mission.ShortID, err)
+			return
+		default:
+			status = statusEmoji(wrapperStatus.ClaudeState)
 		}
 	}
 
@@ -91,6 +104,16 @@ func statusEmoji(claudeState string) string {
 	default:
 		return ""
 	}
+}
+
+// statusEmojiStripper removes every status emoji statusEmoji can return.
+var statusEmojiStripper = strings.NewReplacer("🔴", "", "🟡", "", "🟢", "")
+
+// stripStatusEmoji removes the status emoji from a title body, so a title such
+// as a /rename cannot spoof the status a Rex tab shows. composeWindowTitle
+// collapses any whitespace left behind.
+func stripStatusEmoji(title string) string {
+	return statusEmojiStripper.Replace(title)
 }
 
 // composeWindowTitle builds a window title: the repo emoji and title,

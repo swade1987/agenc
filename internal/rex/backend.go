@@ -512,8 +512,10 @@ func sanitizeLabel(title string) string {
 	return string(out)
 }
 
-// SetTitle labels the block's window, but only when the block is the window's
-// sole block; it returns (false, nil) when declined.
+// SetTitle labels the block's window. Unlike tmux, it does not decline when
+// the window holds more than one block: a Rex label belongs to the window, so
+// a split (a side shell) must not freeze the status emoji. It returns
+// (false, nil) only when the sanitized title is empty.
 func (b *Backend) SetTitle(paneID, title string) (bool, error) {
 	label := sanitizeLabel(title)
 	if label == "" {
@@ -522,13 +524,6 @@ func (b *Backend) SetTitle(paneID, title string) (bool, error) {
 	info, err := b.inspectBlock(paneID)
 	if err != nil {
 		return false, err
-	}
-	ids, err := b.windowBlocks(info)
-	if err != nil {
-		return false, err
-	}
-	if len(ids) != 1 {
-		return false, nil
 	}
 	if _, err := b.rex("window", "rename", "-s", info.SessionID, info.Block.WindowID, "--", label); err != nil {
 		return false, stacktrace.Propagate(err, "failed to rename Rex window '%v'", info.Block.WindowID)

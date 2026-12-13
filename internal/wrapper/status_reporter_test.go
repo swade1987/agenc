@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/odyssey/agenc/internal/server"
 )
 
 // countingNotify is the notify stub the reporter tests hand to
@@ -419,5 +423,127 @@ func TestReportInitialStatusReturnsOnCancelWithoutReporting(t *testing.T) {
 	}
 	if got := w.statusReporter.lastReported(); got != "" {
 		t.Errorf("reported %q after cancel, want nothing", got)
+	}
+}
+
+// The server answers a status-changed notify with 204 and then reconciles
+// asynchronously, reading the wrapper's live state. A reconcile can therefore
+// display a state the wrapper never delivered. If the wrapper goes A, then B
+// while A's send is in flight, then back to A before that send returns, the
+// title can end up showing B — so every real change must get a send whose
+// reconcile starts after it, even when the latest state equals the last one
+// delivered.
+func TestStatusReporterResendsAfterABAWhenServerReadsLiveState(t *testing.T) {
+	var liveMu sync.Mutex
+	live := "needs_attention"
+	setLive := func(state string) {
+		liveMu.Lock()
+		live = state
+		liveMu.Unlock()
+	}
+
+	var titleMu sync.Mutex
+	title := ""
+	readTitle := func() string {
+		titleMu.Lock()
+		defer titleMu.Unlock()
+		return title
+	}
+
+	var sends atomic.Int32
+	firstInFlight := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	firstReconcileGate := make(chan struct{})
+	reconcileDone := make(chan struct{}, 10)
+
+	notify := func() error {
+		n := sends.Add(1)
+		// The server's reconcile runs after it has answered, reading live state.
+		go func() {
+			if n == 1 {
+				<-firstReconcileGate
+			}
+			liveMu.Lock()
+			state := live
+			liveMu.Unlock()
+			titleMu.Lock()
+			title = state
+			titleMu.Unlock()
+			reconcileDone <- struct{}{}
+		}()
+		if n == 1 {
+			close(firstInFlight)
+			<-releaseFirst
+		}
+		return nil
+	}
+	reporter := startTestReporter(t, notify)
+
+	reporter.Report("needs_attention")
+	<-firstInFlight
+
+	// The user approves; the tool runs.
+	setLive("busy")
+	reporter.Report("busy")
+	// The first send's reconcile reads busy.
+	close(firstReconcileGate)
+	<-reconcileDone
+	// The next permission prompt arrives before the first send has returned.
+	setLive("needs_attention")
+	reporter.Report("needs_attention")
+	close(releaseFirst)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for readTitle() != "needs_attention" {
+		if time.Now().After(deadline) {
+			t.Fatalf("title = %q after %d sends while Claude is needs_attention", readTitle(), sends.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A tmux wrapper must not report status: tmux titles do not carry it, and a
+// server without the route would make the reporter retry on every heartbeat.
+// Only a wrapper in a Rex block gets a reporter.
+func TestNewStatusReporterForPaneOnlyUnderRex(t *testing.T) {
+	notify := func() error { return nil }
+	for _, paneID := range []string{"42", "", "%3"} {
+		if reporter := newStatusReporterForPane(paneID, notify, slog.Default()); reporter != nil {
+			t.Errorf("newStatusReporterForPane(%q) returned a reporter, want nil", paneID)
+		}
+	}
+	if reporter := newStatusReporterForPane("block:0f3c", notify, slog.Default()); reporter == nil {
+		t.Error("newStatusReporterForPane(\"block:0f3c\") returned nil, want a reporter")
+	}
+	// A nil reporter's Run must return at once rather than panic.
+	var reporter *statusReporter
+	reporter.Run(context.Background())
+}
+
+// A 404 means the server has no status-changed route or no such mission;
+// retrying cannot help, so the transition counts as delivered.
+func TestStatusReporterDoesNotRetryNotFound(t *testing.T) {
+	var calls atomic.Int32
+	notify := func() error {
+		calls.Add(1)
+		return &server.ResponseError{StatusCode: http.StatusNotFound}
+	}
+	reporter := startTestReporter(t, notify)
+
+	reporter.Report("busy")
+	deadline := time.Now().Add(5 * time.Second)
+	for calls.Load() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("notify never called")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	settle()
+	reporter.RetryIfPending()
+	reporter.RetryIfPending()
+	settle()
+
+	if got := calls.Load(); got != 1 {
+		t.Errorf("notify called %d times after a 404 and two heartbeats, want 1", got)
 	}
 }
