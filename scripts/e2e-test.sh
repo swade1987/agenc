@@ -714,6 +714,7 @@ rex_output=""
 rex_exit=0
 rex_output="$(env REX_CONFIG="${rex_init_filepath}" "${agenc_test}" rex inject 2>&1)" || rex_exit=$?
 if [ "${rex_exit}" -eq 1 ] && text_matches "${rex_output}" -F -- "agenc config set terminalBackend rex" \
+    && ! text_matches "${rex_output}" -e '\.go:' -e '--- at' \
     && cmp -s "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"; then
     echo "PASS"
     passed=$((passed + 1))
@@ -804,6 +805,21 @@ run_test_output_contains "the refused agenc.lua is untouched" \
 run_test "the refused inject left init.lua untouched" \
     0 \
     cmp "${rex_init_filepath}" "${test_env_dirpath}/rex-init.before"
+
+# inject creates a missing Rex config dir; uninject removes it again once it
+# is empty, and leaves a dir that holds anything else.
+rex_fresh_dirpath="${test_env_dirpath}/rex-fresh"
+rm -rf "${rex_fresh_dirpath}"
+run_test "rex inject creates a missing config dir" \
+    0 \
+    env REX_CONFIG="${rex_fresh_dirpath}/init.lua" "${agenc_test}" rex inject
+run_test "rex uninject removes the config dir it leaves empty" \
+    0 \
+    env REX_CONFIG="${rex_fresh_dirpath}/init.lua" "${agenc_test}" rex uninject
+run_test "the empty config dir is gone after rex uninject" \
+    1 \
+    test -e "${rex_fresh_dirpath}"
+rm -rf "${rex_fresh_dirpath}"
 
 run_test "config unset terminalBackend after the rex inject tests" \
     0 \

@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
 
@@ -49,7 +51,10 @@ REX_CONFIG must be an absolute path.
 
 Remove everything inject added with "agenc rex uninject".`,
 	Args: cobra.NoArgs,
-	RunE: runRexInject,
+	// The command prints its own plain failure line, so cobra must not print
+	// the error again with its stack frames.
+	SilenceErrors: true,
+	RunE:          runRexInject,
 }
 
 func init() {
@@ -57,6 +62,19 @@ func init() {
 }
 
 func runRexInject(cmd *cobra.Command, args []string) error {
+	return reportRexFailure(cmd, runRexInjectInner(cmd))
+}
+
+// reportRexFailure prints err as the one plain line a person needs and
+// returns it, so the process still exits 1.
+func reportRexFailure(cmd *cobra.Command, err error) error {
+	if err != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), rexActionFailureMessage(err))
+	}
+	return err
+}
+
+func runRexInjectInner(cmd *cobra.Command) error {
 	agencDirpath, initPath, err := rexInjectPaths()
 	if err != nil {
 		return err

@@ -768,6 +768,12 @@ func Uninject(w io.Writer, initPath, agencDirpath string, tool ConfigTool) error
 		return err
 	}
 	luaPath := filepath.Join(filepath.Dir(initPath), agencLuaFilename)
+	removedDir := false
+	if res.RemovedInclude || res.RemovedLua {
+		// os.Remove refuses a non-empty directory, so anything that is not
+		// ours keeps the directory.
+		removedDir = os.Remove(filepath.Dir(initPath)) == nil
+	}
 	switch {
 	case res.DeletedInit:
 		fmt.Fprintf(w, "Deleted %s: inject created it and it held only the AgenC block\n", initPath)
@@ -781,6 +787,9 @@ func Uninject(w io.Writer, initPath, agencDirpath string, tool ConfigTool) error
 		fmt.Fprintf(w, "Deleted %s\n", luaPath)
 	case res.ForeignLua:
 		fmt.Fprintf(w, "Left %s in place: AgenC did not write it\n", luaPath)
+	}
+	if removedDir {
+		fmt.Fprintf(w, "Removed the empty directory %s\n", filepath.Dir(initPath))
 	}
 	if !res.RemovedInclude && !res.RemovedLua {
 		fmt.Fprintln(w, "Nothing to uninject")

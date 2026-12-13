@@ -904,3 +904,49 @@ func TestRefreshKeepsPinnedTestEnv(t *testing.T) {
 		t.Errorf("refresh dropped AGENC_TEST_ENV:\n%s", got)
 	}
 }
+
+func TestRexUninjectRemovesAnEmptyConfigDir(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "")
+	agenc := t.TempDir()
+	t.Run("only AgenC's files", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "rex")
+		initPath := filepath.Join(dir, "init.lua")
+		if _, err := Install(initPath, testLua); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := Uninject(&out, initPath, agenc, (&fakeConfigTool{missing: true}).tool()); err != nil {
+			t.Fatal(err)
+		}
+		if exists(t, dir) {
+			t.Errorf("empty config dir left behind; output %q", out.String())
+		}
+	})
+	t.Run("another file in the dir", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "rex")
+		initPath := filepath.Join(dir, "init.lua")
+		if _, err := Install(initPath, testLua); err != nil {
+			t.Fatal(err)
+		}
+		other := filepath.Join(dir, "other.lua")
+		writeFile(t, other, "-- mine\n", 0o644)
+		if err := Uninject(&bytes.Buffer{}, initPath, agenc, (&fakeConfigTool{missing: true}).tool()); err != nil {
+			t.Fatal(err)
+		}
+		if !exists(t, dir) || !exists(t, other) {
+			t.Error("a dir holding another file was removed")
+		}
+	})
+	t.Run("nothing to uninject leaves an empty dir alone", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "rex")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := Uninject(&bytes.Buffer{}, filepath.Join(dir, "init.lua"), agenc, (&fakeConfigTool{missing: true}).tool()); err != nil {
+			t.Fatal(err)
+		}
+		if !exists(t, dir) {
+			t.Error("removed a dir uninject had not emptied")
+		}
+	})
+}
