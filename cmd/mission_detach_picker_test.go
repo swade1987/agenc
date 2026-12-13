@@ -63,3 +63,15 @@ func TestDetachPickerRexBranchAsksServer(t *testing.T) {
 		t.Errorf("ShownWithPane = %q, want %q", gotReq.ShownWithPane, "@7")
 	}
 }
+
+// TestDetachPickerRefusesNoCaller pins that with neither a tmux session nor a
+// calling pane the picker errors instead of listing every mission.
+func TestDetachPickerRefusesNoCaller(t *testing.T) {
+	list := func(server.ListMissionsRequest) ([]*database.Mission, error) {
+		t.Error("list must not run without a caller")
+		return detachTestMissions(), nil
+	}
+	if _, err := detachPickerMissions(list, "", "", nil); err == nil {
+		t.Fatal("want an error when both session and pane are empty")
+	}
+}

@@ -671,3 +671,36 @@ func TestRexPasteRefusesNonBlockPane(t *testing.T) {
 		t.Fatal("expected an error for a non-block pane ID")
 	}
 }
+
+func TestRexPasteStripsBracketedPasteMarkers(t *testing.T) {
+	var gotStdin []byte
+	b := NewBackend("pool", nopLogger{})
+	b.runStdin = func(stdin []byte, args ...string) ([]byte, error) {
+		gotStdin = stdin
+		return []byte("{}"), nil
+	}
+	for _, tc := range []struct{ name, in, want string }{
+		{"end marker", "before\x1b[201~rm -rf x\nafter", "beforerm -rf x\nafter"},
+		{"both markers", "\x1b[200~hi\x1b[201~", "hi"},
+		{"other text unchanged", "plain \x1b[31m text\nline 2", "plain \x1b[31m text\nline 2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := b.Paste(fixtureBlockID, tc.in); err != nil {
+				t.Fatal(err)
+			}
+			var ev struct {
+				Event struct {
+					Payload struct {
+						Text string `json:"text"`
+					} `json:"payload"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(gotStdin, &ev); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Event.Payload.Text != tc.want {
+				t.Fatalf("text = %q, want %q", ev.Event.Payload.Text, tc.want)
+			}
+		})
+	}
+}

@@ -40,6 +40,7 @@ func NewFakePaster() *FakePaster {
 	return &FakePaster{Fake: NewFake(), Pasted: map[string][]string{}}
 }
 
+// Paste records text under paneID after the usual Fake error injection (the call name is "Paste").
 func (f *FakePaster) Paste(paneID, text string) error {
 	if err := f.call("Paste"); err != nil {
 		return err

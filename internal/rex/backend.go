@@ -612,14 +612,17 @@ func IsBlockID(paneID string) bool { return strings.HasPrefix(paneID, "block:") 
 
 // Paste pastes text into the block as one bracketed paste, through the control
 // API's block.event with a paste event. Rex wraps the text in the bracketed
-// paste markers itself when the program in the block has asked for them
-// (measured: ESC[200~ ... ESC[201~ reached a program that had enabled mode
-// 2004, newlines intact). The text travels as JSON on stdin, never in argv or
+// paste markers itself when the program in the block has asked for them (mode
+// 2004; measured: ESC[200~ ... ESC[201~ reached a program that had enabled it,
+// newlines intact). Rex also turns ESC and NUL in the text into spaces, so an
+// embedded end marker cannot close the paste early; Paste additionally strips
+// the two markers itself so that does not depend on Rex. The text travels as JSON on stdin, never in argv or
 // a shell string, so quotes, newlines and a leading dash are inert.
 func (b *Backend) Paste(paneID, text string) error {
 	if !IsBlockID(paneID) {
 		return fmt.Errorf("%q is not a Rex block ID", paneID)
 	}
+	text = bracketedPasteMarkers.Replace(text)
 	type payload struct {
 		Text string `json:"text"`
 	}
@@ -640,6 +643,9 @@ func (b *Backend) Paste(paneID, text string) error {
 	}
 	return nil
 }
+
+// bracketedPasteMarkers removes the start and end markers of a bracketed paste.
+var bracketedPasteMarkers = strings.NewReplacer("\x1b[200~", "", "\x1b[201~", "")
 
 var _ terminal.Paster = (*Backend)(nil)
 

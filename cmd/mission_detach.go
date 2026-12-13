@@ -48,6 +48,9 @@ func detachPickerMissions(
 		}
 		return tmuxFilter(missions, tmuxSession), nil
 	}
+	if callingPane == "" {
+		return nil, stacktrace.NewError("cannot list missions without a tmux session or a calling pane")
+	}
 	missions, err := list(server.ListMissionsRequest{ShownWithPane: callingPane})
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "failed to list missions")

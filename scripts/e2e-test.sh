@@ -1047,7 +1047,7 @@ fi
 total=$((total + 1))
 printf "  %-50s " "mission detach picker sends the Rex block..."
 detach_picker_output=$(env -u TMUX -u AGENC_CALLING_SESSION_NAME REX_BLOCK=@e2e-no-such-block "${agenc_test}" mission detach 2>&1 || true)
-if text_matches "${detach_picker_output}" -E "cannot resolve session of pane" && ! text_matches "${detach_picker_output}" -E "needs a tmux session"; then
+if text_matches "${detach_picker_output}" -E "could not resolve the session of calling pane" && ! text_matches "${detach_picker_output}" -E "needs a tmux session"; then
     echo "PASS"
     passed=$((passed + 1))
 else

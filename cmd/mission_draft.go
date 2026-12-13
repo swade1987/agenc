@@ -93,6 +93,7 @@ func runMissionDraft(cmd *cobra.Command, args []string) error {
 
 	if delivery.viaServerPaste {
 		// Rex has no paste buffer to load: the server pastes through the terminal backend.
+		// The text travels as JSON, so invalid UTF-8 becomes U+FFFD, whereas tmux passes raw bytes.
 		text, err := os.ReadFile(tmpFilepath)
 		if err != nil {
 			return stacktrace.Propagate(err, "failed to read draft file")

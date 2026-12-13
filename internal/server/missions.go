@@ -340,12 +340,9 @@ func (s *Server) handleListMissions(w http.ResponseWriter, r *http.Request) erro
 	// shown_with_pane narrows to the missions the caller's session shows. The
 	// caller sends only its block ID; the backend names the session.
 	if shownWithPane := r.URL.Query().Get("shown_with_pane"); shownWithPane != "" {
-		session, err := s.terminal.SessionOfPane(shownWithPane)
-		if err == nil && session == "" {
-			err = fmt.Errorf("the backend reported no session")
-		}
+		session, err := s.resolveRequiredCallerSession("", shownWithPane)
 		if err != nil {
-			return newHTTPErrorf(http.StatusBadRequest, "cannot resolve session of pane %q: %v", shownWithPane, err)
+			return err
 		}
 		missions = s.missionsShownInSession(missions, session)
 	}
