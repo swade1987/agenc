@@ -29,6 +29,12 @@ prints to the file the link points to, then run inject again.
 Under AGENC_TEST_ENV, inject refuses any init.lua outside the AgenC
 directory and never reloads Rex.
 
+agenc.lua pins the path of the agenc binary that ran inject and its PATH,
+because the Rex server runs actions with a minimal PATH. Config commands
+that change keybindings regenerate only the bindings and keep those pinned
+values; run inject again to re-pin them, for example after moving agenc.
+REX_CONFIG must be an absolute path.
+
 Remove everything inject added with "agenc rex uninject".
 
 ```

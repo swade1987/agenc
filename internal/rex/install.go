@@ -49,8 +49,11 @@ func RexConfigFilepath(getenv func(string) string, home string) string {
 }
 
 // CurrentRexConfigFilepath is RexConfigFilepath for this process, made
-// absolute.
+// absolute. A relative REX_CONFIG is refused.
 func CurrentRexConfigFilepath() (string, error) {
+	if rc := os.Getenv("REX_CONFIG"); rc != "" && !filepath.IsAbs(rc) {
+		return "", stacktrace.NewError("REX_CONFIG is %q, a relative path, which AgenC and the Rex server could resolve against different directories; set REX_CONFIG to an absolute path", rc)
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", stacktrace.Propagate(err, "failed to determine the home directory")
@@ -239,7 +242,7 @@ func Uninstall(initPath string) (UninstallResult, error) {
 	return res, nil
 }
 
-var errEditedMarker = errors.New("it holds an AgenC marker that is not the block AgenC writes; remove the lines between and including the AgenC markers by hand")
+var errEditedMarker = errors.New("its AgenC markers are not exactly one block as AgenC writes it (edited, partial or duplicated); remove every AgenC marker line and the lines between them by hand")
 
 func lineEnding(s string) string {
 	if strings.Contains(s, "\r\n") {
@@ -248,14 +251,33 @@ func lineEnding(s string) string {
 	return "\n"
 }
 
+// markerPresent reports whether content holds AgenC's block. Each sentinel
+// must appear exactly once, inside one intact block; anything else (a
+// duplicated, partial or edited block) is errEditedMarker, because adding to
+// it or removing one copy would leave a require AgenC cannot account for.
+func markerPresent(content string) (bool, error) {
+	begins, ends := strings.Count(content, sentinelBegin), strings.Count(content, sentinelEnd)
+	if begins == 0 && ends == 0 {
+		return false, nil
+	}
+	if begins != 1 || ends != 1 {
+		return false, errEditedMarker
+	}
+	if !strings.Contains(content, markerBlock("\n")) && !strings.Contains(content, markerBlock("\r\n")) {
+		return false, errEditedMarker
+	}
+	return true, nil
+}
+
 // withInclude returns content with the marker block added, and whether it
 // added one. An intact block already present means no change.
 func withInclude(content string, exists bool) (string, bool, error) {
-	if strings.Contains(content, sentinelBegin) || strings.Contains(content, sentinelEnd) {
-		if strings.Contains(content, markerBlock("\n")) || strings.Contains(content, markerBlock("\r\n")) {
-			return content, false, nil
-		}
-		return "", false, errEditedMarker
+	present, err := markerPresent(content)
+	if err != nil {
+		return "", false, err
+	}
+	if present {
+		return content, false, nil
 	}
 	if !exists {
 		return markerBlock("\n") + "\n", true, nil
@@ -271,8 +293,9 @@ func withInclude(content string, exists bool) (string, bool, error) {
 // and whether the file is exactly the block withInclude creates, which is the
 // only case in which the file should be deleted.
 func withoutInclude(content string) (out string, found, deleteFile bool, err error) {
-	if !strings.Contains(content, sentinelBegin) && !strings.Contains(content, sentinelEnd) {
-		return content, false, false, nil
+	present, err := markerPresent(content)
+	if err != nil || !present {
+		return content, false, false, err
 	}
 	for _, nl := range []string{"\n", "\r\n"} {
 		b := markerBlock(nl)
@@ -483,14 +506,28 @@ func (t ConfigTool) keymap() (configPath string, fromAgencLua int, err error) {
 	return report.Config.Path, fromAgencLua, nil
 }
 
+// missingDirs lists dir and each ancestor that does not exist yet, deepest
+// first: the directories Install's MkdirAll would create.
+func missingDirs(dir string) []string {
+	var out []string
+	for d := dir; ; d = filepath.Dir(d) {
+		if _, err := os.Lstat(d); err == nil {
+			return out
+		}
+		out = append(out, d)
+		if filepath.Dir(d) == d {
+			return out
+		}
+	}
+}
+
 // InstallChecked runs Install, then rex config check on the installed
 // init.lua. When the check fails, both files are put back as they were and
 // the error says why; nothing is reloaded. checked is false when rex is not
 // on PATH, in which case the files are installed unchecked.
 func InstallChecked(initPath, luaContent string, tool ConfigTool) (res InstallResult, checked bool, err error) {
 	dir := filepath.Dir(initPath)
-	_, dirErr := os.Stat(dir)
-	dirExisted := dirErr == nil
+	createdDirs := missingDirs(dir)
 	savedInit, err := saveFile(initPath)
 	if err != nil {
 		return res, false, err
@@ -501,8 +538,8 @@ func InstallChecked(initPath, luaContent string, tool ConfigTool) (res InstallRe
 	}
 	restore := func(cause error) error {
 		errs := []error{savedInit.restore(), savedLua.restore()}
-		if !dirExisted {
-			_ = os.Remove(dir) // only if empty
+		for _, d := range createdDirs {
+			_ = os.Remove(d) // deepest first; only removes an empty directory
 		}
 		if joined := errors.Join(errs...); joined != nil {
 			return stacktrace.Propagate(joined, "%v; and restoring the previous files failed", cause)
@@ -534,21 +571,37 @@ func luaParams(agencDirpath string) (LuaParams, []string, error) {
 	if err != nil {
 		return LuaParams{}, nil, stacktrace.Propagate(err, "failed to locate the agenc binary")
 	}
-	cfg, _, err := config.ReadAgencConfig(agencDirpath)
+	bindings, skipped, err := luaBindings(agencDirpath)
 	if err != nil {
-		return LuaParams{}, nil, stacktrace.Propagate(err, "failed to read the AgenC config")
+		return LuaParams{}, nil, err
 	}
-	supported := func(c config.ResolvedPaletteCommand) bool { return PlanFor(c).Kind != PlanUnsupported }
-	bindings, skipped := BuildLuaBindings(cfg.GetPaletteTmuxKeybinding(), cfg.GetResolvedPaletteCommands(), supported)
 	path := os.Getenv("PATH")
 	if path == "" {
 		path = rexServerPATH
 	}
-	p := LuaParams{AgencPath: agencPath, PATH: path, Bindings: bindings}
-	if config.GetNamespaceSuffix(agencDirpath) != "" {
-		p.AgencDirpath = agencDirpath
-	}
+	p := LuaParams{AgencPath: agencPath, PATH: path, Bindings: bindings, AgencDirpath: luaAgencDirpath(agencDirpath)}
 	return p, skipped, nil
+}
+
+// luaAgencDirpath is the AGENC_DIRPATH agenc.lua carries: none for the
+// default directory.
+func luaAgencDirpath(agencDirpath string) string {
+	if config.GetNamespaceSuffix(agencDirpath) != "" {
+		return agencDirpath
+	}
+	return ""
+}
+
+// luaBindings is agenc.lua's bindings for agencDirpath's config, with the
+// reason for each key it could not bind.
+func luaBindings(agencDirpath string) ([]LuaBinding, []string, error) {
+	cfg, _, err := config.ReadAgencConfig(agencDirpath)
+	if err != nil {
+		return nil, nil, stacktrace.Propagate(err, "failed to read the AgenC config")
+	}
+	supported := func(c config.ResolvedPaletteCommand) bool { return PlanFor(c).Kind != PlanUnsupported }
+	bindings, skipped := BuildLuaBindings(cfg.GetPaletteTmuxKeybinding(), cfg.GetResolvedPaletteCommands(), supported)
+	return bindings, skipped, nil
 }
 
 // BuildAgencLua generates agenc.lua for agencDirpath's config, with the
@@ -561,19 +614,81 @@ func BuildAgencLua(agencDirpath string) (string, []string, error) {
 	return GenerateAgencLua(p), skipped, nil
 }
 
-// luaDirpath is the AGENC_DIRPATH an agenc.lua was generated for, as written
-// in its env line, or "" for the default directory.
-func luaDirpath(lua string) string {
+// pinnedParams reads the agenc path, PATH and AGENC_DIRPATH that
+// GenerateAgencLua wrote into an installed agenc.lua. It accepts only the
+// exact lines the generator emits.
+func pinnedParams(lua string) (LuaParams, bool) {
+	var p LuaParams
+	var gotAgenc, gotEnv bool
 	for _, line := range strings.Split(lua, "\n") {
-		if !strings.HasPrefix(line, "local env = ") {
-			continue
+		if rest, ok := strings.CutPrefix(line, "local agenc = "); ok && !gotAgenc {
+			v, r, ok := parseLuaString(rest)
+			if !ok || r != "" || v == "" {
+				return p, false
+			}
+			p.AgencPath, gotAgenc = v, true
+		} else if rest, ok := strings.CutPrefix(line, "local env = {PATH = "); ok && !gotEnv {
+			v, r, ok := parseLuaString(rest)
+			if !ok {
+				return p, false
+			}
+			p.PATH = v
+			if r != "}" {
+				d, ok := strings.CutPrefix(r, ", AGENC_DIRPATH = ")
+				if !ok {
+					return p, false
+				}
+				if p.AgencDirpath, r, ok = parseLuaString(d); !ok || r != "}" || p.AgencDirpath == "" {
+					return p, false
+				}
+			}
+			gotEnv = true
 		}
-		if _, after, ok := strings.Cut(line, "AGENC_DIRPATH = "); ok {
-			return after
-		}
-		return ""
 	}
-	return ""
+	return p, gotAgenc && gotEnv
+}
+
+// parseLuaString reads one literal in luaString's form from the start of s
+// and returns its value and the text after it.
+func parseLuaString(s string) (val, rest string, ok bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", "", false
+	}
+	var b []byte
+	for i := 1; i < len(s); {
+		c := s[i]
+		switch {
+		case c == '"':
+			return string(b), s[i+1:], true
+		case c == '\\':
+			if i+1 < len(s) && (s[i+1] == '"' || s[i+1] == '\\') {
+				b = append(b, s[i+1])
+				i += 2
+				continue
+			}
+			if i+4 > len(s) {
+				return "", "", false
+			}
+			n := 0
+			for _, d := range s[i+1 : i+4] {
+				if d < '0' || d > '9' {
+					return "", "", false
+				}
+				n = n*10 + int(d-'0')
+			}
+			if n > 255 {
+				return "", "", false
+			}
+			b = append(b, byte(n))
+			i += 4
+		case c < 0x20 || c > 0x7e:
+			return "", "", false
+		default:
+			b = append(b, c)
+			i++
+		}
+	}
+	return "", "", false
 }
 
 // Inject installs agenc.lua and the marker block, checks them, and outside
@@ -694,8 +809,12 @@ func samePath(a, b string) bool {
 	return clean(a) == clean(b)
 }
 
-// RefreshIfInstalled regenerates agenc.lua after a keybinding config change,
-// checks it and reloads Rex. It does nothing unless AgenC's block is in the
+// RefreshIfInstalled regenerates agenc.lua's bindings after a keybinding
+// config change, checks it and reloads Rex. The agenc path, PATH and
+// AGENC_DIRPATH are read back from the installed agenc.lua, never taken from
+// the caller: any binary running a config command (a dev build, a cron
+// mission's minimal PATH) must not be able to re-pin what Rex executes. Only
+// agenc rex inject pins them; a file whose values cannot be read is refused. It does nothing unless AgenC's block is in the
 // Rex config, and under the test environment it does nothing for a config
 // outside agencDirpath. It refuses an agenc.lua generated for another AgenC
 // directory, so a second install cannot take over the first one's keys.
@@ -721,17 +840,23 @@ func refreshIfInstalled(initPath, agencDirpath string, tool ConfigTool) error {
 	if !strings.Contains(string(content), sentinelBegin) {
 		return nil
 	}
-	lua, _, err := BuildAgencLua(agencDirpath)
+	luaPath := filepath.Join(filepath.Dir(initPath), agencLuaFilename)
+	existing, err := os.ReadFile(luaPath)
+	if err != nil || !strings.HasPrefix(string(existing), agencLuaHeader) {
+		return stacktrace.NewError("there is no AgenC-written '%s' to refresh; run agenc rex inject", luaPath)
+	}
+	p, ok := pinnedParams(string(existing))
+	if !ok {
+		return stacktrace.NewError("cannot read the pinned agenc path and PATH from '%s'; run agenc rex inject to rewrite it", luaPath)
+	}
+	if p.AgencDirpath != luaAgencDirpath(agencDirpath) {
+		return stacktrace.NewError("'%s' belongs to another AgenC directory; run agenc rex inject to make it this one's", luaPath)
+	}
+	p.Bindings, _, err = luaBindings(agencDirpath)
 	if err != nil {
 		return err
 	}
-	luaPath := filepath.Join(filepath.Dir(initPath), agencLuaFilename)
-	if existing, err := os.ReadFile(luaPath); err == nil && strings.HasPrefix(string(existing), agencLuaHeader) {
-		if luaDirpath(string(existing)) != luaDirpath(lua) {
-			return stacktrace.NewError("'%s' belongs to another AgenC directory; run agenc rex inject to make it this one's", luaPath)
-		}
-	}
-	_, checked, err := InstallChecked(initPath, lua, tool)
+	_, checked, err := InstallChecked(initPath, GenerateAgencLua(p), tool)
 	if err != nil || !checked || config.IsTestEnv() {
 		return err
 	}

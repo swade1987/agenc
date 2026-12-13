@@ -720,3 +720,137 @@ func TestRefreshIfInstalledUnderTestEnvIgnoresOutsideConfig(t *testing.T) {
 		t.Error("outside config touched under the test env")
 	}
 }
+
+func TestRexRefusesDuplicateMarkerBlocks(t *testing.T) {
+	dir := t.TempDir()
+	initPath := filepath.Join(dir, "init.lua")
+	dup := "a\n\n" + blockLF + "\nmid\n\n" + blockLF + "\n"
+	writeFile(t, initPath, dup, 0o644)
+	writeFile(t, filepath.Join(dir, "agenc.lua"), testLua, 0o644)
+
+	if _, err := Install(initPath, testLua+"-- new\n"); !isEditedMarker(err) {
+		t.Errorf("Install err = %v, want errEditedMarker", err)
+	}
+	if _, err := Uninstall(initPath); !isEditedMarker(err) {
+		t.Errorf("Uninstall err = %v, want errEditedMarker", err)
+	}
+	if readFile(t, initPath) != dup {
+		t.Error("init.lua changed")
+	}
+	if readFile(t, filepath.Join(dir, "agenc.lua")) != testLua {
+		t.Error("agenc.lua changed or deleted while a require still points at it")
+	}
+
+	for _, lone := range []string{sentinelBegin + "\n", "x\n" + sentinelEnd + "\n", blockLF + "\n" + sentinelEnd + "\n"} {
+		p := filepath.Join(t.TempDir(), "init.lua")
+		writeFile(t, p, lone, 0o644)
+		if _, err := Install(p, testLua); !isEditedMarker(err) {
+			t.Errorf("%q: Install err = %v", lone, err)
+		}
+		if _, err := Uninstall(p); !isEditedMarker(err) {
+			t.Errorf("%q: Uninstall err = %v", lone, err)
+		}
+	}
+}
+
+func TestRefreshKeepsPinnedBinaryAndPATH(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "")
+	agencDirpath := t.TempDir()
+	dir := t.TempDir()
+	initPath := filepath.Join(dir, "init.lua")
+	pinned := LuaParams{AgencPath: `/pinned/"agenc"`, PATH: "/pinned/bin:/usr/bin", AgencDirpath: agencDirpath}
+	if _, err := Install(initPath, GenerateAgencLua(pinned)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/evil/bin")
+
+	f := &fakeConfigTool{checkOut: cleanCheck}
+	if err := refreshIfInstalled(initPath, agencDirpath, f.tool()); err != nil {
+		t.Fatal(err)
+	}
+	current, _, err := luaParams(agencDirpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.Bindings) == 0 {
+		t.Fatal("test needs bindings to change")
+	}
+	want := pinned
+	want.Bindings = current.Bindings
+	if got := readFile(t, filepath.Join(dir, "agenc.lua")); got != GenerateAgencLua(want) {
+		t.Errorf("refresh did not keep the pinned values while updating bindings:\n%s", got)
+	}
+
+	// An explicit inject re-pins to this binary and PATH.
+	var out bytes.Buffer
+	if err := Inject(&out, initPath, agencDirpath, f.tool()); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := os.Executable()
+	got := readFile(t, filepath.Join(dir, "agenc.lua"))
+	if !strings.Contains(got, luaString(exe)) || !strings.Contains(got, `PATH = "/evil/bin"`) {
+		t.Errorf("inject did not re-pin:\n%s", got)
+	}
+}
+
+func TestRefreshRefusesUnparseableAgencLua(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "")
+	agencDirpath := t.TempDir()
+	dir := t.TempDir()
+	initPath := filepath.Join(dir, "init.lua")
+	broken := agencLuaHeader + "-- no constants here\n"
+	if _, err := Install(initPath, broken); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeConfigTool{checkOut: cleanCheck}
+	err := refreshIfInstalled(initPath, agencDirpath, f.tool())
+	if err == nil || !strings.Contains(err.Error(), "agenc rex inject") {
+		t.Fatalf("err = %v, want a refusal pointing at agenc rex inject", err)
+	}
+	if readFile(t, filepath.Join(dir, "agenc.lua")) != broken || len(f.calls) != 0 {
+		t.Error("refresh fell back to the caller's values")
+	}
+
+	// Block present, agenc.lua missing: nothing to read the pins from.
+	if err := os.Remove(filepath.Join(dir, "agenc.lua")); err != nil {
+		t.Fatal(err)
+	}
+	if err := refreshIfInstalled(initPath, agencDirpath, f.tool()); err == nil {
+		t.Error("refresh wrote agenc.lua from the caller's values")
+	}
+	if exists(t, filepath.Join(dir, "agenc.lua")) {
+		t.Error("agenc.lua created by refresh")
+	}
+}
+
+func TestFailedInjectRemovesOnlyDirectoriesItCreated(t *testing.T) {
+	base := t.TempDir()
+	initPath := filepath.Join(base, "a", "b", "c", "init.lua")
+	failing := &fakeConfigTool{checkOut: `{"diagnostics": [{"severity": "error", "message": "boom"}]}`, checkErr: errors.New("exit status 1")}
+	if _, _, err := InstallChecked(initPath, testLua, failing.tool()); err == nil {
+		t.Fatal("no error")
+	}
+	if exists(t, filepath.Join(base, "a")) {
+		t.Error("directories created by inject were left behind")
+	}
+	if !exists(t, base) {
+		t.Error("a directory that existed before was removed")
+	}
+}
+
+func TestCurrentRexConfigFilepathRefusesRelative(t *testing.T) {
+	t.Setenv("REX_CONFIG", "rel/init.lua")
+	_, err := CurrentRexConfigFilepath()
+	if err == nil || !strings.Contains(err.Error(), "REX_CONFIG") {
+		t.Fatalf("err = %v, want a refusal naming REX_CONFIG", err)
+	}
+	if err := RefreshIfInstalled(t.TempDir()); err == nil {
+		t.Error("refresh accepted a relative REX_CONFIG")
+	}
+}
+
+// isEditedMarker reports whether err carries errEditedMarker's message;
+// stacktrace.Propagate does not support errors.Is.
+func isEditedMarker(err error) bool {
+	return err != nil && strings.Contains(err.Error(), errEditedMarker.Error())
+}
