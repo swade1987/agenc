@@ -555,8 +555,19 @@ func (b *Backend) KillOtherPanesInWindow(keepPaneID string) {
 }
 
 // SendKeys translates tmux key names and sends them in order. Consecutive
-// named keys share one send-key call; literal text goes to send on its own.
+// named keys share one send-key call; text goes to send on its own. A key Rex
+// cannot send fails the whole call before anything is sent (the error wraps
+// terminal.ErrUnsupportedKey).
 func (b *Backend) SendKeys(paneID string, keys []string) error {
+	// Translate everything first so a refused key sends nothing.
+	items := make([]sendItem, len(keys))
+	for i, name := range keys {
+		it, err := translateSendKey(name)
+		if err != nil {
+			return err
+		}
+		items[i] = it
+	}
 	var batch []string
 	flush := func() error {
 		if len(batch) == 0 {
@@ -569,17 +580,16 @@ func (b *Backend) SendKeys(paneID string, keys []string) error {
 		}
 		return nil
 	}
-	for _, key := range keys {
-		name, literal := translateKey(key)
-		if !literal {
-			batch = append(batch, name)
+	for _, it := range items {
+		if it.key != "" {
+			batch = append(batch, it.key)
 			continue
 		}
 		if err := flush(); err != nil {
 			return err
 		}
 		// "--" keeps text that begins with a dash from being read as a flag.
-		if _, err := b.rex("send", "-b", paneID, "--", name); err != nil {
+		if _, err := b.rex("send", "-b", paneID, "--", it.text); err != nil {
 			return stacktrace.Propagate(err, "failed to send text to Rex block '%v'", paneID)
 		}
 	}

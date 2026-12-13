@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/odyssey/agenc/internal/terminal"
 )
 
 type nopLogger struct{}
@@ -383,6 +385,30 @@ func TestSendKeysBatchesNamedKeysAndSendsLiteralAlone(t *testing.T) {
 	}
 	if f.calls[0][1] != "send-key" || f.calls[1][1] != "send" || f.calls[2][1] != "send-key" {
 		t.Errorf("order = %v", f.calls)
+	}
+}
+
+func TestSendKeysRefusesBeforeSendingAnything(t *testing.T) {
+	f := &fakeRex{}
+	err := newTestBackend(f).SendKeys("block:w1", []string{"hello", "C-'", "Enter"})
+	if !errors.Is(err, terminal.ErrUnsupportedKey) {
+		t.Fatalf("err = %v, want ErrUnsupportedKey", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("rex was called despite the refusal: %v", f.calls)
+	}
+}
+
+func TestSendKeysTranslatesMetaToText(t *testing.T) {
+	f := &fakeRex{answers: map[string][]byte{
+		"--autostart=false send -b block:w1 -- \x1bx":  nil,
+		"--autostart=false send-key -b block:w1 enter": nil,
+	}}
+	if err := newTestBackend(f).SendKeys("block:w1", []string{"M-x", "C-m"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 2 {
+		t.Fatalf("calls = %v", f.calls)
 	}
 }
 

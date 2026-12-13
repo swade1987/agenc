@@ -19,6 +19,7 @@ import (
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
 	"github.com/odyssey/agenc/internal/mission"
+	"github.com/odyssey/agenc/internal/terminal"
 )
 
 // MissionResponse is the JSON representation of a mission returned by the API.
@@ -1428,6 +1429,9 @@ func (s *Server) handleSendKeys(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	if err := s.terminal.SendKeys(paneID, req.Keys); err != nil {
+		if errors.Is(err, terminal.ErrUnsupportedKey) {
+			return newHTTPErrorf(http.StatusBadRequest, "%s", err.Error())
+		}
 		return newHTTPErrorf(http.StatusInternalServerError, "%s", err.Error())
 	}
 

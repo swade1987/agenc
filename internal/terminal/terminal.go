@@ -6,6 +6,13 @@
 // directly and is handled with keybindings in M4.
 package terminal
 
+import "errors"
+
+// ErrUnsupportedKey is wrapped by a backend's SendKeys error when a key name
+// has no equivalent the backend can send. It is the caller's mistake, not a
+// server failure.
+var ErrUnsupportedKey = errors.New("unsupported key")
+
 // PaneInfo is a mission pane and the PID of its root process. PID is 0 when the
 // caller asked ListMissionPanes not to resolve PIDs.
 type PaneInfo struct {
