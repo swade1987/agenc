@@ -107,7 +107,7 @@ Current endpoints:
 - `POST /repos/{name}/push-event` — enqueue a repo library update (returns 202 Accepted)
 - `GET /stash` — list saved workspace stash files with metadata
 - `POST /stash/push` — snapshot all running missions and their tmux links, then stop them
-- `POST /stash/pop` — restore missions from a stash file, re-link into tmux sessions
+- `POST /stash/pop` — restore missions from a stash file, re-link into terminal sessions (tmux or Rex)
 
 The server is forked by `agenc server start` (or auto-started by CLI commands via `ensureServerRunning`) and detaches from the parent terminal via `setsid`. It performs graceful shutdown on SIGTERM/SIGINT: stops accepting new connections, drains in-flight requests, stops background loops, cleans up the socket file.
 ### Background loops
