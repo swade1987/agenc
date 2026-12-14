@@ -24,7 +24,7 @@ Rex applies these keys in every Rex terminal, not only AgenC's, so they stop rea
 
 - `ctrl-y` opens the command palette
 - `ctrl-n` shows notifications
-- `ctrl-m` switches mission
+- `ctrl-m` attaches a mission
 - `ctrl-i` detaches the mission
 - `ctrl-p` opens a side shell
 - `ctrl-'` opens a draft
