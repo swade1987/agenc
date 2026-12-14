@@ -33,7 +33,7 @@ func runRex(stdin []byte, args ...string) ([]byte, error) {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
 	out, err := outputWithStderr(cmd)
-	if ctx.Err() == context.DeadlineExceeded {
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
 		return out, fmt.Errorf("rex %s did not finish within %s: %w", strings.Join(args, " "), rexCallTimeout, context.DeadlineExceeded)
 	}
 	return out, err
