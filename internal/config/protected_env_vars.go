@@ -161,6 +161,7 @@ var ProtectedEnvVars = []string{
 	CallingMissionUUIDEnvVar,
 	CallingSessionNameEnvVar,
 	RexBlockEnvVar,
+	E2ERexLiveEnvVar,
 	CallingPaneIDEnvVar,
 	OAuthTokenEnvVar,
 	ClaudeConfigDirEnvVar,
