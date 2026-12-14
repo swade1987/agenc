@@ -11,11 +11,19 @@ import (
 	"time"
 )
 
-const hangScript = "trap '' TERM; sleep 60 & sleep 60"
+// hangScript leaves a grandchild holding stdout open after rex itself is
+// killed (CommandContext sends SIGKILL), which only WaitDelay can cut off.
+// The sleeps outlast the 200ms deadline plus the 2s WaitDelay.
+const hangScript = "sleep 10 & sleep 10"
 
-// installFakeRexBinary puts an executable `rex` shell script first on PATH and shortens the
-// deadline. Callers must not be parallel: this mutates PATH and package state.
-func installFakeRexBinary(t *testing.T, script string) {
+const (
+	hangTimeout = 200 * time.Millisecond
+	slowTimeout = 10 * time.Second
+)
+
+// installFakeRexBinary puts an executable `rex` shell script first on PATH and
+// sets the deadline to timeout. Callers must not be parallel: this mutates PATH and package state.
+func installFakeRexBinary(t *testing.T, script string, timeout time.Duration) {
 	t.Helper()
 	dir := t.TempDir()
 	body := "#!/bin/sh\n" + script + "\n"
@@ -24,7 +32,7 @@ func installFakeRexBinary(t *testing.T, script string) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	old := rexCallTimeout
-	rexCallTimeout = 200 * time.Millisecond
+	rexCallTimeout = timeout
 	t.Cleanup(func() { rexCallTimeout = old })
 }
 
@@ -45,21 +53,21 @@ func assertTimedOut(t *testing.T, err error, elapsed time.Duration, wantArgs str
 }
 
 func TestRunRexTimesOutAndNamesTheCall(t *testing.T) {
-	installFakeRexBinary(t, hangScript)
+	installFakeRexBinary(t, hangScript, hangTimeout)
 	start := time.Now()
 	_, err := runRex(nil, "--autostart=false", "send", "-b", "block:abc", "--", "x")
 	assertTimedOut(t, err, time.Since(start), "send -b block:abc")
 }
 
 func TestRunRexStdinTimesOut(t *testing.T) {
-	installFakeRexBinary(t, hangScript)
+	installFakeRexBinary(t, hangScript, hangTimeout)
 	start := time.Now()
 	_, err := runRex([]byte("hi"), "api", "call", "-s", "block:def", "session.new_layer", "-")
 	assertTimedOut(t, err, time.Since(start), "block:def")
 }
 
 func TestRunRexNonZeroExitKeepsStderr(t *testing.T) {
-	installFakeRexBinary(t, "echo boom >&2; exit 1")
+	installFakeRexBinary(t, "echo boom >&2; exit 1", slowTimeout)
 	_, err := runRex(nil, "x")
 	if err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("err = %v, want it to contain stderr", err)
@@ -70,7 +78,7 @@ func TestRunRexNonZeroExitKeepsStderr(t *testing.T) {
 }
 
 func TestRunRexSuccessReturnsStdout(t *testing.T) {
-	installFakeRexBinary(t, "cat; echo out")
+	installFakeRexBinary(t, "cat; echo out", slowTimeout)
 	out, err := runRex([]byte("in\n"), "x")
 	if err != nil || string(out) != "in\nout\n" {
 		t.Fatalf("out=%q err=%v", out, err)
@@ -78,7 +86,7 @@ func TestRunRexSuccessReturnsStdout(t *testing.T) {
 }
 
 func TestConstructorsUseTheDeadline(t *testing.T) {
-	installFakeRexBinary(t, hangScript)
+	installFakeRexBinary(t, hangScript, hangTimeout)
 	calls := map[string]func() error{
 		"Backend.run": func() error {
 			_, err := NewBackend("pool", nil).run("block", "inspect", "block:x")
@@ -110,7 +118,7 @@ func TestConstructorsUseTheDeadline(t *testing.T) {
 }
 
 func TestNoDirectRexExec(t *testing.T) {
-	direct := regexp.MustCompile(`exec\.Command\("rex"|CommandContext\([^)]*"rex"`)
+	direct := regexp.MustCompile(`exec\.Command(Context)?\([^)]*"rex"`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
