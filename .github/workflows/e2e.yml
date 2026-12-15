@@ -131,7 +131,7 @@ jobs:
 
       - name: Report environment
         run: |
-          rex --version
+          rex version
           sw_vers -productVersion
           command -v jq sqlite3 perl
 
