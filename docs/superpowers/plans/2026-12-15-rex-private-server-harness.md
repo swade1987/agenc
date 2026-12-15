@@ -15,7 +15,7 @@ Global Constraints
 ------------------
 
 - The runner never contacts the developer's own Rex server: every `rex` call it makes carries `--autostart=false` and an explicit `REX_SERVER=unix://<W>/run/server.sock`.
-- Server start command and environment exactly as the spec's Design section.
+- Server start command and environment exactly as the spec's Design section (`env -i`, stand-in first on PATH, the which-a-claude gate).
 - bash 3.2 compatible; no `grep -q` after a pipe under pipefail.
 - No `rm -rf` outside the runner's own `mktemp -d` directory.
 - `git commit -s`; Conventional Commits.
@@ -26,6 +26,7 @@ Review Focus
 - The runner killed mid-run: the private server is stopped and its directory removed.
 - The private server fails to start (e.g. the socket path is too long for macOS's 104-byte limit): fail fast with the server log, never fall through to the default server.
 - A caller whose `REX_SERVER` points at their live server: refused.
+- A block that would run the real `claude`: the runner stops before the smoke starts.
 
 ---
 
