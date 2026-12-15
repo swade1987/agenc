@@ -35,3 +35,9 @@ Tests
 - E2E (`scripts/e2e-test.sh`): start the test environment's server, start a second server for a scratch directory with the same binary (`AGENC_SKIP_SETUP=1`), stop the scratch directory's server, and check the test environment's server is still running (positive control: the scratch server did stop). This is the reproduction above, which fails on main.
 
 Non-goals: changing how servers start, or the PID file.
+
+Decisions made during implementation
+------------------------------------
+
+- `stopStaleDaemon` (`cmd/server_version_check.go`) passes an empty lock path, so it sweeps nothing. It runs while the directory's server is up, so sweeping that lock there would kill the live server. The legacy daemon never holds the server lock anyway.
+- `server stop` on a directory that does not exist now prints `No AgenC directory at <dir>; nothing to stop.` The earlier wording said it stopped other servers started from the same binary, which is no longer true.
