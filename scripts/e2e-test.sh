@@ -4417,6 +4417,108 @@ agenc_test_without_tmux_server server stop >/dev/null 2>&1 || true
 tmux_in_guard_universe kill-server >/dev/null 2>&1 || true
 rm -rf "${tmux_guard_socket_dirpath}"
 
+echo ""
+echo "--- Non-interactive setup (AGENC_SKIP_SETUP, server stop on a missing directory) ---"
+
+# Scripted and agent-driven setups of a fresh directory have no TTY and no
+# config repo to offer. AGENC_SKIP_SETUP=1 opts out of first-run setup, and
+# `server stop` must never run setup (or create the directory) at all.
+#
+# Each command runs against its own throwaway directory with stdin from
+# /dev/null, so nothing can answer a prompt. This section sits last on purpose:
+# `server stop` sweeps every server started from the same binary, which includes
+# this suite's own test server, and nothing after it needs that server.
+noninteractive_root_dirpath="$(mktemp -d /tmp/agenc-e2e-noninteractive.XXXXXX)"
+noninteractive_tmux_dirpath="$(mktemp -d /tmp/agenc-e2e-nitmux.XXXXXX)"
+
+# agenc_in_fresh_dir <agenc-dirpath> <command...>: the binary against another
+# directory, as the orphan-server section does, in an empty tmux universe.
+agenc_in_fresh_dir() {
+    local agenc_dirpath="${1}"
+    shift
+    env -u TMUX TMUX_TMPDIR="${noninteractive_tmux_dirpath}" \
+        AGENC_DIRPATH="${agenc_dirpath}" AGENC_TEST_ENV=1 \
+        CLAUDE_CONFIG_DIR="${agenc_dirpath}/claude-config" \
+        "${repo_dirpath}/_build/agenc" "$@" </dev/null
+}
+
+# 1. server stop on a missing directory: exits 0, says so, creates nothing.
+noninteractive_missing_dirpath="${noninteractive_root_dirpath}/missing"
+run_test_output_contains "server stop on a missing dir says there is nothing to stop" \
+    "No AgenC directory at ${noninteractive_missing_dirpath}; nothing else to stop" \
+    agenc_in_fresh_dir "${noninteractive_missing_dirpath}" server stop
+
+total=$((total + 1))
+printf "  %-50s " "server stop on a missing dir does not create it..."
+if [ ! -e "${noninteractive_missing_dirpath}" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (${noninteractive_missing_dirpath} exists afterwards)"
+    failed=$((failed + 1))
+fi
+
+# 2. A normal command on a fresh directory without the variable errors, naming it.
+noninteractive_plain_dirpath="${noninteractive_root_dirpath}/plain"
+total=$((total + 1))
+printf "  %-50s " "config set without AGENC_SKIP_SETUP names the variable..."
+noninteractive_plain_exit=0
+noninteractive_plain_output="$(agenc_in_fresh_dir "${noninteractive_plain_dirpath}" config set sessionTitleMaxWords 20 2>&1)" || noninteractive_plain_exit=$?
+if [ "${noninteractive_plain_exit}" -eq 1 ] && [[ "${noninteractive_plain_output}" == *"AGENC_SKIP_SETUP=1"* ]]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${noninteractive_plain_exit}, output: ${noninteractive_plain_output})"
+    failed=$((failed + 1))
+fi
+
+# 3. AGENC_SKIP_SETUP=0 and empty behave as unset.
+for noninteractive_value in "0" ""; do
+    total=$((total + 1))
+    printf "  %-50s " "AGENC_SKIP_SETUP='${noninteractive_value}' behaves as unset..."
+    noninteractive_value_exit=0
+    noninteractive_value_output="$(AGENC_SKIP_SETUP="${noninteractive_value}" agenc_in_fresh_dir "${noninteractive_root_dirpath}/value-${noninteractive_value:-empty}" config set sessionTitleMaxWords 20 2>&1)" || noninteractive_value_exit=$?
+    if [ "${noninteractive_value_exit}" -eq 1 ] && [[ "${noninteractive_value_output}" == *"AGENC_SKIP_SETUP=1"* ]]; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAIL (exit ${noninteractive_value_exit}, output: ${noninteractive_value_output})"
+        failed=$((failed + 1))
+    fi
+done
+
+# 4. With AGENC_SKIP_SETUP=1 the same command succeeds and reads back, with no
+# git repo made of the config directory.
+noninteractive_skip_dirpath="${noninteractive_root_dirpath}/skip"
+export_skip_setup() { AGENC_SKIP_SETUP=1 agenc_in_fresh_dir "$@"; }
+run_test "config set with AGENC_SKIP_SETUP=1 succeeds" \
+    0 \
+    export_skip_setup "${noninteractive_skip_dirpath}" config set sessionTitleMaxWords 20
+
+run_test_output_contains "config get reads the value back under AGENC_SKIP_SETUP=1" \
+    "^20$" \
+    export_skip_setup "${noninteractive_skip_dirpath}" config get sessionTitleMaxWords
+
+total=$((total + 1))
+printf "  %-50s " "AGENC_SKIP_SETUP=1 leaves config/ without a git repo..."
+if [ -d "${noninteractive_skip_dirpath}/config" ] && [ ! -e "${noninteractive_skip_dirpath}/config/.git" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (config/ missing, or it became a git repo)"
+    failed=$((failed + 1))
+fi
+
+# Teardown: stop anything those commands auto-started, then remove the
+# directories. server stop is a no-op for a directory that never had a server.
+for noninteractive_dirpath in "${noninteractive_skip_dirpath}" "${noninteractive_plain_dirpath}"; do
+    if [ -d "${noninteractive_dirpath}" ]; then
+        AGENC_SKIP_SETUP=1 agenc_in_fresh_dir "${noninteractive_dirpath}" server stop >/dev/null 2>&1 || true
+    fi
+done
+remove_dirpath_under_live_writer "${noninteractive_root_dirpath}"
+remove_dirpath_under_live_writer "${noninteractive_tmux_dirpath}"
+
 # ---------------------------------------------------------------------------
 # Summary
 # ---------------------------------------------------------------------------
