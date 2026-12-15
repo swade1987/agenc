@@ -35,18 +35,40 @@ work_dirpath="$(mktemp -d /tmp/rexsmoke.XXXXXX)" || die "mktemp failed"
 socket_filepath="${work_dirpath}/run/server.sock"
 server_url="unix://${socket_filepath}"
 server_pid=""
+smoke_pid=""
+cleaned_up=""
+
+# stop_pid PID SECONDS: TERM a process this runner started (and the children
+# it started), give it SECONDS to exit, then KILL it, and reap it.
+stop_pid() {
+    local pid="${1}" i=0
+    kill -0 "${pid}" 2>/dev/null || { wait "${pid}" 2>/dev/null; return 0; }
+    kill -TERM "${pid}" 2>/dev/null
+    pkill -TERM -P "${pid}" 2>/dev/null
+    while kill -0 "${pid}" 2>/dev/null && [ "${i}" -lt $((${2} * 2)) ]; do
+        sleep 0.5; i=$((i + 1))
+    done
+    kill -0 "${pid}" 2>/dev/null && kill -KILL "${pid}" 2>/dev/null
+    wait "${pid}" 2>/dev/null
+    return 0
+}
 
 cleanup() {
-    if [ -n "${server_pid}" ] && kill -0 "${server_pid}" 2>/dev/null; then
-        kill -TERM "${server_pid}" 2>/dev/null
+    # A second Ctrl-C while this runs must not cut it short: that would leave
+    # the private server running and W on disk. It runs once.
+    trap '' INT TERM
+    [ -z "${cleaned_up}" ] || return 0
+    cleaned_up=1
+    # The smoke first, while the Rex server is still up, so its own cleanup
+    # (its Rex sessions, the test env's AgenC server) can run.
+    if [ -n "${smoke_pid}" ] && kill -0 "${smoke_pid}" 2>/dev/null; then
+        echo "rex-private-smoke: stopping the smoke (pid ${smoke_pid})"
+        stop_pid "${smoke_pid}" 60
+    fi
+    if [ -n "${server_pid}" ]; then
         # The server saves nothing (--restore=false) but may take a moment to
-        # close its blocks; give it 10 s, then KILL the PID we started.
-        local i=0
-        while kill -0 "${server_pid}" 2>/dev/null && [ "${i}" -lt 20 ]; do
-            sleep 0.5; i=$((i + 1))
-        done
-        kill -0 "${server_pid}" 2>/dev/null && kill -KILL "${server_pid}" 2>/dev/null
-        wait "${server_pid}" 2>/dev/null
+        # close its blocks.
+        stop_pid "${server_pid}" 10
         echo "rex-private-smoke: stopped private Rex server (pid ${server_pid})"
     fi
     case "${work_dirpath}" in
@@ -59,7 +81,7 @@ trap 'exit 143' TERM
 
 # The caller may only name this runner's own server, never another.
 if [ -n "${REX_SERVER:-}" ] && [ "${REX_SERVER}" != "${server_url}" ]; then
-    die "REX_SERVER is set to '${REX_SERVER}'; refusing to run against any server but this runner's own"
+    die "REX_SERVER is set to '${REX_SERVER}'; refusing to run against any server but this runner's own (inside a Rex block, run: env -u REX_SERVER make rex-smoke)"
 fi
 if [ "${#socket_filepath}" -ge 100 ]; then
     die "socket path '${socket_filepath}' is ${#socket_filepath} bytes; macOS needs it under 104"
@@ -124,5 +146,11 @@ for name in $(compgen -e); do
 done
 env ${unset_args[@]+"${unset_args[@]}"} \
     REX_SERVER="${server_url}" REX_RUNTIME_DIR="${work_dirpath}/run" REX_HOME="${work_dirpath}/home" \
-    "${script_dirpath}/rex-smoke.sh"
-exit $?
+    "${script_dirpath}/rex-smoke.sh" &
+smoke_pid=$!
+# wait, not a foreground run, so an INT or TERM to this runner takes effect at
+# once instead of after the smoke finishes.
+wait "${smoke_pid}"
+smoke_rc=$?
+smoke_pid=""
+exit "${smoke_rc}"

@@ -17,6 +17,11 @@
 #
 #   scripts/rex-smoke.sh
 #
+# WARNING: run directly, its missions start whatever claude that Rex server's
+# blocks find first on PATH. On a developer's own server that is the real
+# claude, which starts real Claude Code sessions on their account. Prefer
+# `make rex-smoke`, which refuses to run unless a block finds the stand-in.
+#
 # It uses the isolated test environment (_test-env, created with `make
 # test-env` if missing) with terminalBackend: rex, and touches only the two Rex
 # sessions labelled with this test env's namespace hash:
@@ -541,8 +546,8 @@ echo "--- 7b. Keybinding actions ---"
 # from the system login PATH and the Rex server's own PATH, never from the
 # AgenC server's. So the stand-in reaches the wrapper only when the Rex
 # server's PATH carries it, as scripts/rex-private-smoke.sh arranges. The
-# restart below puts it on the AgenC server's PATH as well, which a run
-# against any other Rex server does not make enough.
+# restart below also puts it on the AgenC server's PATH; against any other Rex
+# server that alone does not reach the wrapper.
 agenct server stop >/dev/null
 PATH="${fakebin_dirpath}:${PATH}" agenct server start >/dev/null
 check "server restarted with the stand-in claude" server_running
