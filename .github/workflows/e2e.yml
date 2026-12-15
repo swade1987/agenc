@@ -125,15 +125,17 @@ jobs:
             echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
           fi
 
-      # The cask installs Rex.app and links `rex` into Homebrew's bin.
-      - name: Install Rex
-        run: brew install --cask rex-app
+      # The cask installs Rex.app and links `rex` into Homebrew's bin. fzf is
+      # the picker the palette, notification and mission layers run; it lands
+      # in the same bin, which the private Rex server puts on blocks' PATH.
+      - name: Install Rex and fzf
+        run: brew install fzf && brew install --cask rex-app
 
       - name: Report environment
         run: |
           rex version
           sw_vers -productVersion
-          command -v jq sqlite3 perl
+          command -v jq sqlite3 perl fzf
 
       - name: Run Rex smoke test
         run: make rex-smoke
