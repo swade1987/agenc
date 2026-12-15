@@ -22,6 +22,12 @@ failures=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
 
+# True if any line of $1 is a path whose last component is exactly $2 (a temp
+# directory with the name in it must not count).
+has_basename() {
+    echo "$1" | sed 's#.*/##' | grep -x "$2" >/dev/null
+}
+
 # A bin directory holding a fake rex and a fake tool, so the test can show the
 # wrapper hides rex without hiding its neighbours.
 bin_dirpath="${fixture_dirpath}/bin with space"
@@ -48,25 +54,35 @@ else
     pass "inherited AGENC_ variables are unset"
 fi
 
+# 1b. TMUX, TMUX_PANE and REX_BLOCK are gone too.
+out="$(TMUX=x TMUX_PANE=%1 REX_BLOCK=block:y run_wrapper "${fixture_dirpath}/l1b" /usr/bin/env 2>&1)"
+if ! echo "${out}" | grep '^PATH=' >/dev/null; then
+    fail "TMUX, TMUX_PANE and REX_BLOCK are unset (command did not run: ${out})"
+elif echo "${out}" | grep -E '^(TMUX|TMUX_PANE|REX_BLOCK)=' >/dev/null; then
+    fail "TMUX, TMUX_PANE and REX_BLOCK are unset"
+else
+    pass "TMUX, TMUX_PANE and REX_BLOCK are unset"
+fi
+
 # 2. rex is hidden, the other tool in the same directory is not.
 out="$(run_wrapper "${fixture_dirpath}/l2" /bin/sh -c 'command -v rex; command -v faketool' 2>&1)"
-if echo "${out}" | grep 'rex' >/dev/null || ! echo "${out}" | grep 'faketool' >/dev/null; then
+if has_basename "${out}" rex || ! has_basename "${out}" faketool; then
     fail "rex hidden from PATH (got: ${out})"
 else
     pass "rex hidden from PATH"
 fi
-if echo "${out}" | grep 'faketool' >/dev/null; then
+if has_basename "${out}" faketool; then
     pass "sibling tool still on PATH"
 else
     fail "sibling tool still on PATH (got: ${out})"
 fi
 
-# 3. AGENC_E2E_REX_LIVE=1 keeps rex.
-out="$(AGENC_E2E_REX_LIVE=1 run_wrapper "${fixture_dirpath}/l3" /bin/sh -c 'command -v rex' 2>&1)"
-if echo "${out}" | grep 'rex' >/dev/null; then
-    pass "AGENC_E2E_REX_LIVE=1 keeps rex"
+# 3. E2E_REX_LIVE=1 keeps rex.
+out="$(E2E_REX_LIVE=1 run_wrapper "${fixture_dirpath}/l3" /bin/sh -c 'command -v rex' 2>&1)"
+if has_basename "${out}" rex; then
+    pass "E2E_REX_LIVE=1 keeps rex"
 else
-    fail "AGENC_E2E_REX_LIVE=1 keeps rex (got: ${out})"
+    fail "E2E_REX_LIVE=1 keeps rex (got: ${out})"
 fi
 
 # 4. A second wrapper refuses while the first holds the lock.
@@ -90,6 +106,18 @@ fi
 kill "${bg_pid}" 2>/dev/null || true
 wait "${bg_pid}" 2>/dev/null || true
 bg_pid=""
+
+# 4b. A lock directory with no PID file yet is a lock being taken, not a stale
+# one: the wrapper refuses, and names the lock path.
+lock4b="${fixture_dirpath}/l4b"
+mkdir -p "${lock4b}"
+out="$(run_wrapper "${lock4b}" echo ran 2>&1)"
+rc=$?
+if [ "${rc}" -eq 1 ] && [ "${out}" != "ran" ] && echo "${out}" | grep -F "(lock: ${lock4b})" >/dev/null; then
+    pass "lock directory without a PID file counts as held"
+else
+    fail "lock directory without a PID file counts as held (rc=${rc}, out: ${out})"
+fi
 
 # 5. A lock left by a dead PID is taken over.
 lock5="${fixture_dirpath}/l5"

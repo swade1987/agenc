@@ -222,8 +222,8 @@ test: genprime
 	@go test -race -cover ./...
 	@echo "✓ Tests passed"
 
-# The suite runs through scripts/e2e-env.sh, which unsets inherited AGENC_* and
-# TMUX variables, hides `rex` from PATH (opt in with AGENC_E2E_REX_LIVE=1) and
+# The suite runs through scripts/e2e-env.sh, which unsets inherited AGENC_*,
+# TMUX and REX_BLOCK variables, hides `rex` from PATH (opt in with E2E_REX_LIVE=1) and
 # holds a per-checkout lock, so the result does not depend on the caller's
 # shell. The lock sits beside the test environment, in the same per-checkout
 # directory. Do not run e2e-unsandboxed directly: it inherits the raw environment.

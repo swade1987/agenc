@@ -4,9 +4,9 @@
 # Usage: E2E_LOCK_DIRPATH=<dirpath> scripts/e2e-env.sh <command...>
 #
 # `make e2e` runs through this so its result does not depend on who invoked it:
-#   - every inherited AGENC_* variable, plus TMUX and TMUX_PANE, is unset
+#   - every inherited AGENC_* variable, plus TMUX, TMUX_PANE and REX_BLOCK, is unset
 #     (an AgenC mission sets several; they change what the suite sees);
-#   - `rex` is hidden from PATH unless AGENC_E2E_REX_LIVE=1, so the suite cannot
+#   - `rex` is hidden from PATH unless E2E_REX_LIVE=1, so the suite cannot
 #     reach a developer's real Rex server and sees what CI sees;
 #   - one run at a time per checkout (the lock), because two runs share one
 #     test environment.
@@ -55,27 +55,58 @@ trap 'on_signal -INT 130' INT
 trap 'on_signal -TERM 143' TERM
 
 # Take the lock before touching anything else.
+refuse() {
+    echo "another make e2e is already running in this checkout (pid $1); wait for it or stop it (lock: ${lock_dirpath})" >&2
+    exit 1
+}
 mkdir -p "$(dirname "${lock_dirpath}")"
-if ! mkdir "${lock_dirpath}" 2>/dev/null; then
-    holder_pid="$(cat "${pid_filepath}" 2>/dev/null || true)"
-    if [ -n "${holder_pid}" ] && kill -0 "${holder_pid}" 2>/dev/null; then
-        echo "another make e2e is already running in this checkout (pid ${holder_pid}); wait for it or stop it" >&2
-        exit 1
+attempts=0
+until mkdir "${lock_dirpath}" 2>/dev/null; do
+    attempts=$((attempts + 1))
+    if [ "${attempts}" -gt 5 ]; then
+        refuse "unknown"
     fi
-    # Holder is dead (or never recorded a PID): take the lock over.
-    rm -rf "${lock_dirpath}"
-    mkdir "${lock_dirpath}"
-fi
+    # A holder creates the directory and then writes its PID, so a directory
+    # with no PID yet is a lock being taken, not a stale one: wait for the PID
+    # (up to 1s) and refuse if it never appears.
+    holder_pid=""
+    for _ in 1 2 3 4 5; do
+        holder_pid="$(cat "${pid_filepath}" 2>/dev/null || true)"
+        [ -n "${holder_pid}" ] && break
+        sleep 0.2
+    done
+    if [ -z "${holder_pid}" ]; then
+        refuse "unknown"
+    fi
+    if kill -0 "${holder_pid}" 2>/dev/null; then
+        refuse "${holder_pid}"
+    fi
+    # Holder is dead: take the lock over. The rename is atomic, so of several
+    # runs that see the same stale lock only one moves it; the rest find it gone
+    # and go round again. If what we moved is not the stale lock we meant (a
+    # live run took it over first), put it back and refuse.
+    stale_dirpath="${lock_dirpath}.stale.$$"
+    if mv "${lock_dirpath}" "${stale_dirpath}" 2>/dev/null; then
+        moved_pid="$(cat "${stale_dirpath}/pid" 2>/dev/null || true)"
+        if [ "${moved_pid}" = "${holder_pid}" ]; then
+            rm -f "${stale_dirpath}/pid"
+            rmdir "${stale_dirpath}"
+        else
+            mv "${stale_dirpath}" "${lock_dirpath}" 2>/dev/null || true
+            refuse "${moved_pid:-unknown}"
+        fi
+    fi
+done
 holds_lock=true
 echo "$$" > "${pid_filepath}"
 
 # Read the opt-in before the AGENC_ sweep below removes it.
-rex_live="${AGENC_E2E_REX_LIVE:-}"
+rex_live="${E2E_REX_LIVE:-}"
 
-# Unset every AGENC_* variable, plus TMUX and TMUX_PANE.
+# Unset every AGENC_* variable, plus TMUX, TMUX_PANE and REX_BLOCK.
 while IFS= read -r name; do
     unset "${name}"
-done < <(compgen -e | grep -E '^(AGENC_|TMUX$|TMUX_PANE$)' || true)
+done < <(compgen -e | grep -E '^(AGENC_|TMUX$|TMUX_PANE$|REX_BLOCK$)' || true)
 
 # Replace each PATH entry holding an executable rex with a directory of symlinks
 # to everything in it except rex. Entries that are relative, missing or without

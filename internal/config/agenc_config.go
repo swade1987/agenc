@@ -254,12 +254,6 @@ const CallingSessionNameEnvVar = "AGENC_CALLING_SESSION_NAME"
 // resolves the attach or detach target from it.
 const RexBlockEnvVar = "REX_BLOCK"
 
-// E2ERexLiveEnvVar is the developer's opt-in for scripts/e2e-env.sh to leave
-// the real `rex` on PATH while `make e2e` runs. AgenC never sets it into a
-// mission. It is protected because a mission able to set it could aim the e2e
-// suite at the developer's live Rex server, which the wrapper otherwise hides.
-const E2ERexLiveEnvVar = "AGENC_E2E_REX_LIVE"
-
 // CallingPaneIDEnvVar is the environment variable name that carries the pane a
 // palette command was invoked from into that command. Lives here rather than
 // beside its only writer in cmd/ so that it sits with its siblings and inside
