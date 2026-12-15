@@ -34,7 +34,7 @@ func runMissionArchive(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		return forEachMissionID(client, args, "archived", func(missionID string) error {
 			if err := client.ArchiveMission(missionID); err != nil {
-				return stacktrace.Propagate(err, "failed to archive mission %s", database.ShortID(missionID))
+				return stacktrace.Propagate(err, "failed to archive")
 			}
 			fmt.Printf("Archived mission: %s\n", database.ShortID(missionID))
 			return nil

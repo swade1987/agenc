@@ -35,7 +35,7 @@ func runMissionRm(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		return forEachMissionID(client, args, "removed", func(missionID string) error {
 			if err := client.DeleteMission(missionID); err != nil {
-				return stacktrace.Propagate(err, "failed to remove mission %s", database.ShortID(missionID))
+				return stacktrace.Propagate(err, "failed to remove")
 			}
 			fmt.Printf("Removed mission: %s\n", database.ShortID(missionID))
 			return nil

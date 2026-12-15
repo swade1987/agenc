@@ -37,7 +37,7 @@ func runMissionStop(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		return forEachMissionID(client, args, "stopped", func(missionID string) error {
 			if err := client.StopMission(missionID); err != nil {
-				return stacktrace.Propagate(err, "failed to stop mission %s", database.ShortID(missionID))
+				return stacktrace.Propagate(err, "failed to stop")
 			}
 			fmt.Printf("Mission '%s' stopped.\n", database.ShortID(missionID))
 			return nil

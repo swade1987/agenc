@@ -1248,16 +1248,31 @@ multi_id_check "mission stop A B stops both" 0 \
 multi_id_status_check "mission stop A B: A is STOPPED" "${multi_a}" "STOPPED"
 multi_id_status_check "mission stop A B: B is STOPPED" "${multi_b}" "STOPPED"
 
-multi_id_check "mission stop A junk fails, names junk" 1 \
+# A bad ID given FIRST must not stop the later ones. Each mission below is
+# freshly created and still running, so the STOPPED check can fail.
+multi_g=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission stop junk G fails, names junk" 1 \
     "not a valid mission ID: zz-junk" \
-    "${agenc_test}" mission stop "${multi_a}" zz-junk
-multi_id_check "mission stop A junk still stops A" 0 \
-    "Mission '${multi_a}' stopped\." \
-    "${agenc_test}" mission stop "${multi_a}"
+    "${agenc_test}" mission stop zz-junk "${multi_g}"
+multi_id_status_check "mission stop junk G still stops G" "${multi_g}" "STOPPED"
 
-multi_id_check "mission stop A A (duplicate) acts once" 0 \
-    "Mission '${multi_a}' stopped\." \
-    "${agenc_test}" mission stop "${multi_a}" "${multi_a}"
+# Short ID and full UUID of one mission: acted on once. The success lines are
+# counted, because a pattern would also match two of them.
+multi_h=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_h_full=$("${agenc_test}" mission inspect "${multi_h}" | awk '/^Full ID:/ { print $3 }')
+multi_stop_output=$("${agenc_test}" mission stop "${multi_h}" "${multi_h_full}" 2>&1) || multi_stop_exit=$?
+total=$((total + 1))
+printf "  %-50s " "mission stop short+full of H acts once..."
+multi_stop_lines=$(grep -c "^Mission '${multi_h}' stopped\.$" <<< "${multi_stop_output}" || true)
+if [ "${multi_stop_exit:-0}" -eq 0 ] && [ "${multi_stop_lines}" -eq 1 ] && [ "$(wc -l <<< "${multi_stop_output}")" -eq 1 ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${multi_stop_exit:-0}, ${multi_stop_lines} success lines)"
+    echo "    Output: ${multi_stop_output}" | head -5
+    failed=$((failed + 1))
+fi
+multi_id_status_check "mission stop short+full of H: H is STOPPED" "${multi_h}" "STOPPED"
 
 multi_id_check "mission archive A B archives both" 0 \
     "Archived mission: ${multi_a} Archived mission: ${multi_b}" \
@@ -1270,6 +1285,12 @@ multi_id_check "mission archive C junk fails, names junk" 1 \
     "not a valid mission ID: zz-junk" \
     "${agenc_test}" mission archive "${multi_c}" zz-junk
 multi_id_status_check "mission archive C junk still archives C" "${multi_c}" "ARCHIVED"
+
+multi_i=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission archive junk I fails, names junk" 1 \
+    "not a valid mission ID: zz-junk" \
+    "${agenc_test}" mission archive zz-junk "${multi_i}"
+multi_id_status_check "mission archive junk I still archives I" "${multi_i}" "ARCHIVED"
 
 multi_d=$(create_mission_and_echo_short_id --blank --headless --no-focus)
 multi_e=$(create_mission_and_echo_short_id --blank --headless --no-focus)
@@ -1284,6 +1305,12 @@ multi_id_check "mission rm F junk fails, names junk" 1 \
     "zz-junk" \
     "${agenc_test}" mission rm "${multi_f}" zz-junk
 multi_id_check "mission rm F junk still removed F" 1 "." "${agenc_test}" mission inspect "${multi_f}"
+
+multi_j=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission rm junk J fails, names junk" 1 \
+    "zz-junk" \
+    "${agenc_test}" mission rm zz-junk "${multi_j}"
+multi_id_check "mission rm junk J still removed J" 1 "." "${agenc_test}" mission inspect "${multi_j}"
 
 echo ""
 echo "--- Mission time filtering (requires server) ---"
