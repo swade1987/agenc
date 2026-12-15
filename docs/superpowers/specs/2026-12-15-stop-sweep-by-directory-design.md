@@ -6,7 +6,7 @@ Issue: swade1987/agenc#73. Steve approved continuing the M5 roadmap unattended o
 Why
 ---
 
-`agenc server stop` stops the server in its directory's PID file, then sweeps "orphaned" servers: every process whose command line starts `<this executable> server run` (`internal/server/process.go:146-168`, `:194-230`). That is keyed to the binary. Reproduced on 2026-12-15 at 54adb75: with servers for directories A and B started from one binary, `AGENC_DIRPATH=B agenc server stop` stopped B's server and killed A's. Under a Homebrew install every directory shares `/opt/homebrew/bin/agenc`, so a stop aimed at a scratch directory kills the user's real server. As Steve moves to Rex, agents create throwaway AgenC directories more often (tests, smoke runs), which makes this more likely to bite.
+`agenc server stop` stops the server in its directory's PID file, then sweeps "orphaned" servers: every process whose command line starts `<this executable> server run` (`internal/server/process.go:149-171`, `:202-229`). That is keyed to the binary. Reproduced on 2026-12-15 at 54adb75: with servers for directories A and B started from one binary, `AGENC_DIRPATH=B agenc server stop` stopped B's server and killed A's. Under a Homebrew install every directory shares `/opt/homebrew/bin/agenc`, so a stop aimed at a scratch directory kills the user's real server. As Steve moves to Rex, agents create throwaway AgenC directories more often (tests, smoke runs), which makes this more likely to bite.
 
 What the sweep exists for: a server of this directory that the PID file does not name. That can happen when `ForkServer` overwrites the PID file with a child that then loses the singleton lock (`ErrServerLocked`) while the real server keeps running.
 
