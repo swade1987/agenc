@@ -1191,6 +1191,101 @@ else
 fi
 
 echo ""
+echo "--- Mission stop, archive and rm take several IDs (issue #25) ---"
+# Each command documents [mission-id...]; each must act on every ID given,
+# report a failing ID without abandoning the rest, and exit non-zero if any
+# failed.
+
+# multi_id_check <name> <expected-exit> <output-regex> <command...>
+# Runs the command and checks its exit status and that its combined output
+# matches the regex.
+multi_id_check() {
+    local check_name="${1}"
+    local expected_exit="${2}"
+    local pattern="${3}"
+    shift 3
+    total=$((total + 1))
+    printf "  %-50s " "${check_name}..."
+    local output
+    local actual_exit=0
+    output=$("$@" 2>&1) || actual_exit=$?
+    if [ "${actual_exit}" -ne "${expected_exit}" ]; then
+        echo "FAIL (exit ${actual_exit}, expected ${expected_exit})"
+        echo "    Output: ${output}" | head -5
+        failed=$((failed + 1))
+        return
+    fi
+    # Join lines so one pattern can span several result lines.
+    output="${output//$'\n'/ }"
+    if ! text_matches "${output}" -E -- "${pattern}"; then
+        echo "FAIL (output missing pattern: ${pattern})"
+        echo "    Output: ${output}" | head -5
+        failed=$((failed + 1))
+        return
+    fi
+    echo "PASS"
+    passed=$((passed + 1))
+}
+
+# multi_id_status_check <name> <short-id> <wanted-status>
+multi_id_status_check() {
+    total=$((total + 1))
+    printf "  %-50s " "${1}..."
+    if await_mission_status "${2}" "${3}"; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAIL (mission ${2} never reported ${3})"
+        failed=$((failed + 1))
+    fi
+}
+
+multi_a=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_b=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission stop A B stops both" 0 \
+    "Mission '${multi_a}' stopped\. Mission '${multi_b}' stopped\." \
+    "${agenc_test}" mission stop "${multi_a}" "${multi_b}"
+multi_id_status_check "mission stop A B: A is STOPPED" "${multi_a}" "STOPPED"
+multi_id_status_check "mission stop A B: B is STOPPED" "${multi_b}" "STOPPED"
+
+multi_id_check "mission stop A junk fails, names junk" 1 \
+    "not a valid mission ID: zz-junk" \
+    "${agenc_test}" mission stop "${multi_a}" zz-junk
+multi_id_check "mission stop A junk still stops A" 0 \
+    "Mission '${multi_a}' stopped\." \
+    "${agenc_test}" mission stop "${multi_a}"
+
+multi_id_check "mission stop A A (duplicate) acts once" 0 \
+    "Mission '${multi_a}' stopped\." \
+    "${agenc_test}" mission stop "${multi_a}" "${multi_a}"
+
+multi_id_check "mission archive A B archives both" 0 \
+    "Archived mission: ${multi_a} Archived mission: ${multi_b}" \
+    "${agenc_test}" mission archive "${multi_a}" "${multi_b}"
+multi_id_status_check "mission archive A B: A is ARCHIVED" "${multi_a}" "ARCHIVED"
+multi_id_status_check "mission archive A B: B is ARCHIVED" "${multi_b}" "ARCHIVED"
+
+multi_c=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission archive C junk fails, names junk" 1 \
+    "not a valid mission ID: zz-junk" \
+    "${agenc_test}" mission archive "${multi_c}" zz-junk
+multi_id_status_check "mission archive C junk still archives C" "${multi_c}" "ARCHIVED"
+
+multi_d=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_e=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission rm D E removes both" 0 \
+    "Removed mission: ${multi_d} Removed mission: ${multi_e}" \
+    "${agenc_test}" mission rm "${multi_d}" "${multi_e}"
+multi_id_check "mission rm D is gone" 1 "." "${agenc_test}" mission inspect "${multi_d}"
+multi_id_check "mission rm E is gone" 1 "." "${agenc_test}" mission inspect "${multi_e}"
+
+multi_f=$(create_mission_and_echo_short_id --blank --headless --no-focus)
+multi_id_check "mission rm F junk fails, names junk" 1 \
+    "zz-junk" \
+    "${agenc_test}" mission rm "${multi_f}" zz-junk
+multi_id_check "mission rm F junk still removed F" 1 "." "${agenc_test}" mission inspect "${multi_f}"
+
+echo ""
 echo "--- Mission time filtering (requires server) ---"
 
 # --since today should succeed (may or may not have missions)
