@@ -743,3 +743,46 @@ func TestDispatchDraftSplitGetsResolvedEditor(t *testing.T) {
 		t.Errorf("draft split EDITOR = %q, want %q", got, editorFilepath+" -w")
 	}
 }
+
+// TestDispatchEnvLeavesEditorWhosePathHasWhitespace: agenc mission draft
+// splits EDITOR on whitespace, so a resolved path holding a space (the
+// JetBrains Toolbox scripts under "Application Support") would break the
+// draft. Such a value passes through unresolved, like a name not found.
+func TestDispatchEnvLeavesEditorWhosePathHasWhitespace(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "Application Support", "scripts")
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "goland"), []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, editor := range []string{"goland", "goland --wait"} {
+		if got := rexDispatchEnv("", "block:abc", "", bin, editor)["EDITOR"]; got != editor {
+			t.Errorf("EDITOR %q: got %q, want it unchanged", editor, got)
+		}
+	}
+}
+
+// TestDispatchEnvSkipsEditorNotExecutableByUser: as exec.LookPath does, a
+// file this user may not execute is skipped for a later PATH entry, even if
+// another class has an exec bit.
+func TestDispatchEnvSkipsEditorNotExecutableByUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root may execute any file with an exec bit")
+	}
+	first, second := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(first, "myed"), []byte("#!/bin/sh\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Group-executable only: the owner (this user) may not run it.
+	if err := os.Chmod(filepath.Join(first, "myed"), 0670); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(second, "myed")
+	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := rexDispatchEnv("", "block:abc", "", first+":"+second, "myed")["EDITOR"]; got != want {
+		t.Errorf("EDITOR = %q, want %q", got, want)
+	}
+}

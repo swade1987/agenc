@@ -12,9 +12,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/rex"
@@ -312,17 +314,22 @@ func rexDispatchEnv(agencDirpath, block, missionUUID, path, editor string) map[s
 // the process's PATH. A Rex split puts its login PATH before the one AgenC
 // passes, so a bare name would otherwise resolve to a different binary, or
 // none. A first word holding a slash, or one path does not find, is left as
-// it is, and the rest of the value is kept byte for byte.
+// it is, and the rest of the value is kept byte for byte. So is a value whose
+// resolved path holds whitespace: agenc mission draft splits EDITOR with
+// strings.Fields, which would cut such a path in two.
 func rexResolveEditor(editor, path string) string {
-	start := len(editor) - len(strings.TrimLeft(editor, " \t\n"))
-	end := strings.IndexAny(editor[start:], " \t\n")
+	start := strings.IndexFunc(editor, func(r rune) bool { return !unicode.IsSpace(r) })
+	if start < 0 {
+		return editor
+	}
+	end := strings.IndexFunc(editor[start:], unicode.IsSpace)
 	if end < 0 {
 		end = len(editor)
 	} else {
 		end += start
 	}
 	name := editor[start:end]
-	if name == "" || strings.Contains(name, "/") {
+	if strings.Contains(name, "/") {
 		return editor
 	}
 	for _, dir := range filepath.SplitList(path) {
@@ -331,11 +338,30 @@ func rexResolveEditor(editor, path string) string {
 			continue
 		}
 		candidate := filepath.Join(dir, name)
-		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			return editor[:start] + candidate + editor[end:]
+		if !rexIsExecutable(candidate) {
+			continue
 		}
+		if strings.IndexFunc(candidate, unicode.IsSpace) >= 0 {
+			return editor
+		}
+		return editor[:start] + candidate + editor[end:]
 	}
 	return editor
+}
+
+// rexIsExecutable is exec.LookPath's test on Unix: not a directory, and
+// executable by this process's effective user, falling back to any exec bit
+// only where that check is unavailable.
+func rexIsExecutable(file string) bool {
+	info, err := os.Stat(file)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	err = unix.Faccessat(unix.AT_FDCWD, file, unix.X_OK, unix.AT_EACCESS)
+	if err == nil || (err != syscall.ENOSYS && err != syscall.EPERM) {
+		return err == nil
+	}
+	return info.Mode()&0111 != 0
 }
 
 // rexInteractiveEnvVars are the only variables an interactive shell (a split
