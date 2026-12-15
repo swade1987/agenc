@@ -4445,7 +4445,7 @@ agenc_in_fresh_dir() {
 # 1. server stop on a missing directory: exits 0, says so, creates nothing.
 noninteractive_missing_dirpath="${noninteractive_root_dirpath}/missing"
 run_test_output_contains "server stop on a missing dir says there is nothing to stop" \
-    "No AgenC directory at ${noninteractive_missing_dirpath}; nothing else to stop" \
+    "No AgenC directory at ${noninteractive_missing_dirpath}; stopped any other server started from this agenc binary" \
     agenc_in_fresh_dir "${noninteractive_missing_dirpath}" server stop
 
 total=$((total + 1))
@@ -4508,6 +4508,45 @@ else
     echo "FAIL (config/ missing, or it became a git repo)"
     failed=$((failed + 1))
 fi
+
+# 5. server stop never runs setup: a directory set up with the variable stops
+# without it and without a TTY (it used to fail with "configuration is
+# incomplete" and leave the server running).
+total=$((total + 1))
+printf "  %-50s " "server stop without AGENC_SKIP_SETUP exits 0..."
+noninteractive_stop_exit=0
+noninteractive_stop_output="$(agenc_in_fresh_dir "${noninteractive_skip_dirpath}" server stop 2>&1)" || noninteractive_stop_exit=$?
+if [ "${noninteractive_stop_exit}" -eq 0 ] && [[ "${noninteractive_stop_output}" != *"configuration is incomplete"* ]]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (exit ${noninteractive_stop_exit}, output: ${noninteractive_stop_output})"
+    failed=$((failed + 1))
+fi
+
+# And a server really started for that directory is gone afterwards.
+AGENC_SKIP_SETUP=1 agenc_in_fresh_dir "${noninteractive_skip_dirpath}" server start >/dev/null 2>&1 || true
+noninteractive_stop_pid="$(cat "${noninteractive_skip_dirpath}/server/server.pid" 2>/dev/null || true)"
+total=$((total + 1))
+printf "  %-50s " "server stop without the variable stops a running server..."
+if [ -z "${noninteractive_stop_pid}" ] || ! kill -0 "${noninteractive_stop_pid}" 2>/dev/null; then
+    echo "FAIL (the server never started: pid=${noninteractive_stop_pid:-none})"
+    failed=$((failed + 1))
+else
+    agenc_in_fresh_dir "${noninteractive_skip_dirpath}" server stop >/dev/null 2>&1 || true
+    if wait_for_pid_exit "${noninteractive_stop_pid}" 20; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAIL (server ${noninteractive_stop_pid} still running)"
+        failed=$((failed + 1))
+    fi
+fi
+
+# config init says it skipped setup rather than skipping silently.
+run_test_output_contains "config init notes AGENC_SKIP_SETUP skipped setup" \
+    "Setup skipped because AGENC_SKIP_SETUP=1" \
+    export_skip_setup "${noninteractive_skip_dirpath}" config init
 
 # Teardown: stop anything those commands auto-started, then remove the
 # directories. server stop is a no-op for a directory that never had a server.

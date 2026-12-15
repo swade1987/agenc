@@ -45,6 +45,9 @@ func runConfigInit(cmd *cobra.Command, args []string) error {
 
 	// Always print summary (the only difference from auto-onboarding)
 	configIsGitRepo := isGitRepo(config.GetConfigDirpath(dirpath))
+	if !configIsGitRepo && shouldSkipSetup(os.Getenv) {
+		fmt.Printf("Setup skipped because %s=1 is set; no config repo is connected.\n", config.SkipSetupEnvVar)
+	}
 	fmt.Println()
 	printConfigSummary(dirpath, configIsGitRepo)
 	return nil
