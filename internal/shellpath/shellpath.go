@@ -1,0 +1,202 @@
+// Package shellpath resolves the PATH a user's own shell would give a process,
+// so a daemon started with a minimal environment (launchd, cron) can find the
+// same tools the user's terminal does.
+//
+// Only PATH is ever read from the shell. Nothing else the shell prints is
+// returned or logged.
+package shellpath
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Mode selects how the user's shell is started.
+type Mode string
+
+const (
+	// ModeInteractive runs the shell as login and interactive, so it reads
+	// the rc files (such as .zshrc) where most users extend PATH.
+	ModeInteractive Mode = "interactive"
+	// ModeLogin runs the shell as a login shell only. It skips rc files read
+	// only by interactive shells, a trade-off for shells whose rc files are
+	// slow or misbehave without a terminal.
+	ModeLogin Mode = "login"
+	// ModeOff disables resolution.
+	ModeOff Mode = "off"
+)
+
+// DefaultTimeout bounds how long the shell may run.
+const DefaultTimeout = 10 * time.Second
+
+const (
+	beginMarker = "__AGENC_PATH_BEGIN__"
+	endMarker   = "__AGENC_PATH_END__"
+
+	// waitDelay bounds how long Wait lingers for a child still holding the
+	// output pipe after the process group has been killed.
+	waitDelay = 2 * time.Second
+
+	// maxStderrBytes is the most shell stderr an error may carry.
+	maxStderrBytes = 200
+)
+
+// script prints PATH between markers using absolute paths, so it does not
+// depend on the PATH being resolved.
+const script = "/bin/echo " + beginMarker + "; /usr/bin/printenv PATH; /bin/echo " + endMarker
+
+// ParseMode converts a configuration string to a Mode. The empty string is an
+// error; callers decide the default.
+func ParseMode(s string) (Mode, error) {
+	switch m := Mode(s); m {
+	case ModeInteractive, ModeLogin, ModeOff:
+		return m, nil
+	}
+	return "", fmt.Errorf("invalid shell PATH mode %q: must be one of interactive, login, off", s)
+}
+
+// Options configures Resolve.
+type Options struct {
+	// Shell is the absolute path of the shell to run.
+	Shell string
+	// Mode selects interactive or login startup.
+	Mode Mode
+	// Timeout bounds the run; zero means DefaultTimeout.
+	Timeout time.Duration
+	// Env is the environment the shell runs with; nil means os.Environ().
+	Env []string
+}
+
+// Resolve runs the shell and returns its sanitised PATH.
+func Resolve(ctx context.Context, opts Options) (string, error) {
+	var args []string
+	switch opts.Mode {
+	case ModeInteractive:
+		args = []string{"-l", "-i", "-c", script}
+	case ModeLogin:
+		args = []string{"-l", "-c", script}
+	case ModeOff:
+		return "", errors.New("shell PATH resolution is off")
+	default:
+		return "", fmt.Errorf("invalid shell PATH mode %q", opts.Mode)
+	}
+	if !filepath.IsAbs(opts.Shell) {
+		return "", fmt.Errorf("shell %q is not an absolute path", opts.Shell)
+	}
+	fi, err := os.Stat(opts.Shell)
+	if err != nil {
+		return "", fmt.Errorf("shell: %w", err)
+	}
+	if fi.IsDir() || fi.Mode()&0o111 == 0 {
+		return "", fmt.Errorf("shell %q is not executable", opts.Shell)
+	}
+
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, opts.Shell, args...)
+	cmd.Env = opts.Env
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Stdin = nil // /dev/null
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		// Kill the whole group: rc files may leave background children.
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	cmd.WaitDelay = waitDelay
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("shell timed out after %s", timeout)
+		}
+		return "", fmt.Errorf("shell failed: %w%s", err, stderrSuffix(stderr.Bytes()))
+	}
+
+	raw, err := Parse(stdout.Bytes())
+	if err != nil {
+		return "", fmt.Errorf("%w%s", err, stderrSuffix(stderr.Bytes()))
+	}
+	path := Sanitize(raw)
+	if path == "" {
+		return "", errors.New("shell PATH is empty after sanitising")
+	}
+	return path, nil
+}
+
+func stderrSuffix(b []byte) string {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 {
+		return ""
+	}
+	if len(b) > maxStderrBytes {
+		b = b[:maxStderrBytes]
+	}
+	return ": " + string(b)
+}
+
+// Parse extracts the text between the first BEGIN marker line and the next END
+// marker line, without the trailing newline.
+func Parse(stdout []byte) (string, error) {
+	lines := strings.Split(string(stdout), "\n")
+	begin := -1
+	for i, l := range lines {
+		if strings.TrimRight(l, "\r") == beginMarker {
+			begin = i
+			break
+		}
+	}
+	if begin < 0 {
+		return "", errors.New("shell output has no PATH begin marker")
+	}
+	for i := begin + 1; i < len(lines); i++ {
+		if strings.TrimRight(lines[i], "\r") == endMarker {
+			return strings.TrimRight(strings.Join(lines[begin+1:i], "\n"), "\r\n"), nil
+		}
+	}
+	return "", errors.New("shell output has no PATH end marker")
+}
+
+// Sanitize drops empty and non-absolute entries from a PATH.
+func Sanitize(path string) string {
+	var keep []string
+	for _, e := range strings.Split(path, ":") {
+		if filepath.IsAbs(e) {
+			keep = append(keep, e)
+		}
+	}
+	return strings.Join(keep, ":")
+}
+
+// Merge returns the shell's entries in order followed by the inherited entries
+// not already present, with no duplicates.
+func Merge(shellPATH, inheritedPATH string) string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range []string{shellPATH, inheritedPATH} {
+		for _, e := range strings.Split(p, ":") {
+			if e == "" || seen[e] {
+				continue
+			}
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	return strings.Join(out, ":")
+}
