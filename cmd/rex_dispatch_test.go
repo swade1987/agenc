@@ -831,3 +831,20 @@ func TestDispatch_CreateMissionErrorFails(t *testing.T) {
 		t.Errorf("stdout = %q, want empty", h.stdout.String())
 	}
 }
+
+func TestDispatch_OpenRepoCreatesMissionForRepo(t *testing.T) {
+	dirpath := rexTestDirpath(t, "")
+	if err := os.MkdirAll(filepath.Join(config.GetReposDirpath(dirpath), "github.com", "a", "x"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	h := newRexDispatchHarness(t, "", nil)
+	if err := h.d.dispatch("open-repo-github.com/a/x", "block:abc", "sess"); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.created) != 1 || h.created[0].Repo != "github.com/a/x" || h.created[0].CallingPane != "block:abc" {
+		t.Errorf("created = %+v, want one request for github.com/a/x with CallingPane block:abc", h.created)
+	}
+	if len(h.started) != 0 {
+		t.Errorf("start was called: %+v", h.started)
+	}
+}

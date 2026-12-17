@@ -35,15 +35,16 @@ mission-scoped command with no mission behind --block exits 3 and prints
 "No AgenC mission in this pane". An unknown name, or a command that cannot
 run under Rex, exits 1.
 
-Quick Claude, Talk to AgenC, Send Feedback and Open <repo> create their mission
-before this command returns, and print its Rex location (session and window) as
-one line of JSON on stdout. Other builtins run their Rex plan: a program started
-in the background, a floating layer, a split of the calling block, or a new tab in --session. A custom
-command, or a builtin you overrode, runs as "sh -c COMMAND", as run-shell ran
-it. Output from background commands is appended to the palette log. A
-background command that fails within a few seconds makes this command fail
-with the command's error text, so Rex shows it; one still running by then is
-left to run, and a later failure is only in the palette log.
+Quick Claude, Talk to AgenC, Send Feedback and Open <repo> create their
+mission before this command returns, and print its Rex location (session and
+window) as one line of JSON on stdout. Other builtins run their Rex plan: a
+program started in the background, a floating layer, a split of the calling
+block, or a new tab in --session. A custom command, or a builtin you
+overrode, runs as "sh -c COMMAND", as run-shell ran it. Output from background
+commands is appended to the palette log. A background command that fails within
+a few seconds makes this command fail with the command's error text, so Rex
+shows it; one still running by then is left to run, and a later failure is only
+in the palette log.
 
 This command is called by the agenc.lua that "agenc rex inject" writes; it is
 not meant to be run by hand.`,
