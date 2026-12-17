@@ -57,6 +57,9 @@ sboms:
 # by the signed checksums.txt, not by a bundle of their own.
 signs:
   - id: cosign
+    # Without ids, artifacts: all would also sign the SBOMs. The checksum file is always included.
+    ids:
+      - agenc
     cmd: cosign
     signature: "${artifact}.sigstore.json"
     args:

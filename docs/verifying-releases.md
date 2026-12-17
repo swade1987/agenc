@@ -131,7 +131,7 @@ grype "sbom:${ARCHIVE}.sbom.json"
 Homebrew installs
 -----------------
 
-`brew install swade1987/tap/agenc` does not use the release archives above. The formula (`Formula/agenc.rb` in [swade1987/homebrew-tap](https://github.com/swade1987/homebrew-tap)) downloads GitHub's source tarball for the release tag (`https://github.com/swade1987/agenc/archive/refs/tags/v<version>.tar.gz`) and builds `agenc` with Go on your Mac. Homebrew checks that tarball against the `sha256` pinned in the formula and refuses to build if they differ.
+`brew install swade1987/tap/agenc` does not use the release archives above. The formula (`Formula/agenc.rb` in [swade1987/homebrew-tap](https://github.com/swade1987/homebrew-tap)) downloads GitHub's source tarball for the release tag (`https://github.com/swade1987/agenc/archive/refs/tags/v<version>.tar.gz`) and builds `agenc` with Go on your machine. Homebrew checks that tarball against the `sha256` pinned in the formula and refuses to build if they differ.
 
 To check the pin yourself, print the formula's `url` and `sha256`, then hash the same URL:
 
