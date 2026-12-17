@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -44,6 +46,13 @@ func TestSanitize(t *testing.T) {
 func TestMerge(t *testing.T) {
 	got := Merge("/s1:/s2", "/opt/homebrew/bin:/s1:/i1:/i1")
 	if want := "/s1:/s2:/opt/homebrew/bin:/i1"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestMerge_DropsRelativeAndEmpty(t *testing.T) {
+	got := Merge("/s1", ":/i1:.:rel/bin::/s1")
+	if want := "/s1:/i1"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
@@ -138,8 +147,37 @@ func TestResolve_RealZshLoginMissesZshrc(t *testing.T) {
 	}
 }
 
+func pidDead(pid int) bool {
+	return syscall.Kill(pid, 0) == syscall.ESRCH
+}
+
+func readPid(t *testing.T, file string) int {
+	t.Helper()
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func waitDead(pid int) bool {
+	for i := 0; i < 50; i++ {
+		if pidDead(pid) {
+			return true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
 func TestResolve_TimeoutKillsProcessGroup(t *testing.T) {
-	sh := writeStandInShell(t, t.TempDir(), "sleep 60 &\nsleep 60")
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	sh := writeStandInShell(t, dir, "sleep 60 &\necho $! > "+pidFile+"\nsleep 60")
 	start := time.Now()
 	_, err := Resolve(context.Background(), Options{Shell: sh, Mode: ModeLogin, Timeout: 500 * time.Millisecond, Env: []string{"PATH=/bin:/usr/bin"}})
 	if err == nil {
@@ -147,6 +185,27 @@ func TestResolve_TimeoutKillsProcessGroup(t *testing.T) {
 	}
 	if el := time.Since(start); el > 3*time.Second {
 		t.Errorf("took %v", el)
+	}
+	if pid := readPid(t, pidFile); !waitDead(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("background child %d survived the timeout", pid)
+	}
+}
+
+func TestResolve_BackgroundChildHoldingPipe(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "pid")
+	sh := writeStandInShell(t, dir, "sleep 30 &\necho $! > "+pidFile)
+	got, err := Resolve(context.Background(), Options{Shell: sh, Mode: ModeLogin, Env: []string{"PATH=/bin:/usr/bin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "/bin:/usr/bin" {
+		t.Errorf("got %q", got)
+	}
+	if pid := readPid(t, pidFile); !waitDead(pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("background child %d survived", pid)
 	}
 }
 

@@ -122,11 +122,19 @@ func Resolve(ctx context.Context, opts Options) (string, error) {
 	}
 	cmd.WaitDelay = waitDelay
 
-	if err := cmd.Run(); err != nil {
+	runErr := cmd.Run()
+	// Rc files may leave background children; never let them outlive the call.
+	if cmd.Process != nil {
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
+	// A background child holding the pipe makes Wait give up after WaitDelay
+	// even though the shell exited cleanly and printed everything; the output
+	// captured so far is complete, so parse it.
+	if runErr != nil && !errors.Is(runErr, exec.ErrWaitDelay) {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("shell timed out after %s", timeout)
 		}
-		return "", fmt.Errorf("shell failed: %w%s", err, stderrSuffix(stderr.Bytes()))
+		return "", fmt.Errorf("shell failed: %w%s", runErr, stderrSuffix(stderr.Bytes()))
 	}
 
 	raw, err := Parse(stdout.Bytes())
@@ -185,11 +193,13 @@ func Sanitize(path string) string {
 }
 
 // Merge returns the shell's entries in order followed by the inherited entries
-// not already present, with no duplicates.
+// not already present, with no duplicates. Empty and non-absolute entries are
+// dropped from both inputs, so the result never resolves commands relative to
+// the current directory.
 func Merge(shellPATH, inheritedPATH string) string {
 	seen := map[string]bool{}
 	var out []string
-	for _, p := range []string{shellPATH, inheritedPATH} {
+	for _, p := range []string{Sanitize(shellPATH), Sanitize(inheritedPATH)} {
 		for _, e := range strings.Split(p, ":") {
 			if e == "" || seen[e] {
 				continue

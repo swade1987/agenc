@@ -28,7 +28,7 @@ func UserShell(getenv func(string) string) (string, error) {
 
 	var shell string
 	if runtime.GOOS == "darwin" {
-		out, err := exec.CommandContext(ctx, "dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
+		out, err := exec.CommandContext(ctx, "/usr/bin/dscl", ".", "-read", "/Users/"+u.Username, "UserShell").Output()
 		if err != nil {
 			return "", fmt.Errorf("dscl: %w", err)
 		}
