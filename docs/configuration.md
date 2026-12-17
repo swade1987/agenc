@@ -75,6 +75,10 @@ paletteCommands:
 # Lower bound stays at 3; this configures only the upper bound.
 # sessionTitleMaxWords: 10
 
+# How the server asks your shell for PATH when it starts: "interactive" (default),
+# "login" or "off". See "Shell PATH" below. Read at server start.
+# shellPathMode: login
+
 # Terminal multiplexer that hosts mission windows: "tmux" (default) or "rex".
 # The server reads it once at start. To switch, first stop running missions with
 # `agenc mission stop` (a detached mission's window still lives in the old
@@ -91,6 +95,30 @@ paletteCommands:
 #   attentionForegroundColor: ""            # foreground when Claude needs attention (default: ""; empty = disable)
 
 ```
+
+Shell PATH
+----------
+
+When the AgenC server starts, it asks your own shell what `PATH` it would have and adopts it. That way the server, and every mission it starts, finds `claude` and your other tools wherever the server was launched from, including a cron job or a launcher whose `PATH` is short. Only `PATH` is read: nothing else your shell exports reaches the server's memory or logs, and empty or relative entries are dropped so a repository cannot put its own `claude` ahead of yours.
+
+The `shellPathMode` key chooses how the shell is started:
+
+- **`interactive`** (the default when unset) — runs your shell as an interactive login shell, so it reads both your login files and your rc files (`~/.zshrc`, `~/.bashrc`). Pick this unless it causes trouble.
+- **`login`** — runs it as a login shell only. Faster and quieter, but it misses a `PATH` set only in an rc file. Pick it if your interactive startup is slow or noisy and your `PATH` is set in your login files.
+- **`off`** — never runs your shell. The server keeps the `PATH` it was started with, as before this setting existed.
+
+Unset means `interactive` (and `off` in the AgenC test environment, so tests control their own `PATH`).
+
+```
+agenc config set shellPathMode login
+agenc server stop    # the server reads the key only at start
+```
+
+Things to know:
+
+- **The shell's entries win.** The server's `PATH` becomes your shell's entries first, then any entry from the `PATH` it was started with that your shell lacks. Nothing it could run before becomes unreachable, but if you start the server with a deliberately different `PATH` (your own `claude` build at the front, say), your shell's `PATH` overrides it. Set `shellPathMode: off` to keep yours.
+- **Your startup files now run unattended.** They run each time the server starts, which can be from a cron job at night. Anything interactive in them (a Touch ID or 1Password sign-in, a passphrase prompt) may pop up or wait for an answer. The shell is given 10 seconds and is then killed, and the server keeps its inherited `PATH`. `shellPathMode: off` stops it from running them at all.
+- **The server reads the key at start.** Run `agenc server stop` after changing it; the next command starts a new server.
 
 repoConfig
 ----------

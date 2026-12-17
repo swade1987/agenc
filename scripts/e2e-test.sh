@@ -552,6 +552,32 @@ run_test_output_contains "config get terminalBackend is unset again" \
     "${agenc_test}" config get terminalBackend
 
 echo ""
+echo "--- Shell PATH mode ---"
+run_test_output_contains "config get shellPathMode is unset by default" \
+    "^unset$" \
+    "${agenc_test}" config get shellPathMode
+
+run_test "config set shellPathMode rejects an unknown mode" \
+    1 \
+    "${agenc_test}" config set shellPathMode bogus
+
+run_test "config set shellPathMode login succeeds" \
+    0 \
+    "${agenc_test}" config set shellPathMode login
+
+run_test_output_contains "config get shellPathMode reflects the set value" \
+    "^login$" \
+    "${agenc_test}" config get shellPathMode
+
+run_test "config unset shellPathMode succeeds" \
+    0 \
+    "${agenc_test}" config unset shellPathMode
+
+run_test_output_contains "config get shellPathMode is unset again" \
+    "^unset$" \
+    "${agenc_test}" config get shellPathMode
+
+echo ""
 echo "--- Attached mission limit ---"
 run_test_output_contains "config get attachedMissionLimit is unset by default" \
     "^unset$" \
