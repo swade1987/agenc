@@ -34,16 +34,22 @@ func (s *Server) startShellPATHResolution(ctx context.Context) {
 	ready := make(chan struct{})
 	s.shellPATHReady = ready
 
-	mode := shellpath.ModeOff
 	raw, err := config.ReadShellPathMode(s.agencDirpath)
 	if err != nil {
-		s.logger.Printf("Shell PATH: could not read shellPathMode, treating it as off: %v; keeping inherited PATH", err)
-	} else if m, err := config.EffectiveShellPathMode(raw, config.IsTestEnv()); err != nil {
-		s.logger.Printf("Shell PATH: %v, treating it as off; keeping inherited PATH", err)
-	} else {
-		mode = m
+		// The reason goes last: a propagated error spans several lines.
+		s.logger.Printf("Shell PATH: could not read shellPathMode, treating it as off; keeping inherited PATH: %v", err)
+		close(ready)
+		return
+	}
+	mode, err := config.EffectiveShellPathMode(raw, config.IsTestEnv())
+	if err != nil {
+		// Built here rather than from err, whose stack trace spans lines.
+		s.logger.Printf("Shell PATH: invalid shellPathMode %q (must be interactive, login or off), treating it as off; keeping inherited PATH", raw)
+		close(ready)
+		return
 	}
 	if mode == shellpath.ModeOff {
+		s.logger.Printf("Shell PATH: mode=off; keeping inherited PATH")
 		close(ready)
 		return
 	}

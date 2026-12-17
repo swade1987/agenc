@@ -126,6 +126,9 @@ type Server struct {
 	// Run before any goroutine starts; nil when Run was not called, which
 	// waitForShellPATH treats as ready.
 	shellPATHReady chan struct{}
+
+	// cronSyncMu serialises cron syncs; see syncCachedCrons.
+	cronSyncMu sync.Mutex
 }
 
 // NewServer creates a new Server instance.
@@ -286,7 +289,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 
 	// Load config and perform initial cron sync on startup
-	s.loadConfigOnStartup()
+	s.loadConfigOnStartup(ctx)
 
 	// One-shot boot-time trust migration + reconcile (State Y). Seeds a trust
 	// entry into the real ~/.claude.json for every existing mission's agent dir
@@ -370,8 +373,9 @@ func (s *Server) OwnsAgencDir() bool {
 
 // loadConfigOnStartup reads and caches the config, then performs the initial
 // cron sync in a goroutine: the sync waits for shell PATH resolution so plists
-// get the user's PATH, and start-up must not wait with it.
-func (s *Server) loadConfigOnStartup() {
+// get the user's PATH, and start-up must not wait with it. A shutdown during
+// the wait skips the sync.
+func (s *Server) loadConfigOnStartup(ctx context.Context) {
 	cfg, _, err := config.ReadAgencConfig(s.agencDirpath)
 	if err != nil {
 		s.logger.Printf("Failed to read config on startup: %v", err)
@@ -387,13 +391,24 @@ func (s *Server) loadConfigOnStartup() {
 
 	go func() {
 		s.waitForShellPATH()
-		// Sync the latest cached config, not the one read above: a config
-		// change made while resolution ran has been stored since, and must not
-		// be overwritten with the start-up copy.
-		if err := s.cronSyncer.SyncCronsToLaunchd(s.getConfig().Crons, s.logger); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := s.syncCachedCrons(); err != nil {
 			s.logger.Printf("Failed to sync crons on startup: %v", err)
 		}
 	}()
+}
+
+// syncCachedCrons syncs the crons of the latest cached config to launchd. The
+// cache is read and the sync run under cronSyncMu, so syncs are serialised and
+// each one uses the newest config stored before it began: an older config can
+// never be synced after a newer one, which would unload and delete the plist
+// of a cron just added.
+func (s *Server) syncCachedCrons() error {
+	s.cronSyncMu.Lock()
+	defer s.cronSyncMu.Unlock()
+	return s.cronSyncer.SyncCronsToLaunchd(s.getConfig().Crons, s.logger)
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {

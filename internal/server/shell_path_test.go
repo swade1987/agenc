@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,7 @@ func waitReady(t *testing.T, s *Server, within time.Duration) {
 
 func TestStartShellPATHResolution_OffClosesImmediately(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
-	s, _ := newShellPathTestServer(t, "shellPathMode: off\n")
+	s, buf := newShellPathTestServer(t, "shellPathMode: off\n")
 	s.startShellPATHResolution(context.Background())
 	waitReady(t, s, 100*time.Millisecond)
 	if got := os.Getenv("PATH"); got != "/usr/bin:/bin" {
@@ -86,6 +87,28 @@ func TestStartShellPATHResolution_OffClosesImmediately(t *testing.T) {
 	}
 	if got := s.cronSyncer.plistPATHValue(); got != "" {
 		t.Errorf("plist PATH set with mode off: %q", got)
+	}
+	assertOneShellPATHLine(t, buf.String(), "Shell PATH: mode=off; keeping inherited PATH")
+}
+
+// assertOneShellPATHLine checks the log holds exactly one "Shell PATH:" line,
+// that it contains want, and that it carries no ANSI escape.
+func assertOneShellPATHLine(t *testing.T, logged, want string) {
+	t.Helper()
+	var lines []string
+	for _, l := range strings.Split(logged, "\n") {
+		if strings.Contains(l, "Shell PATH:") {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) != 1 {
+		t.Fatalf("expected exactly one Shell PATH line, got %d: %q", len(lines), logged)
+	}
+	if !strings.Contains(lines[0], want) {
+		t.Errorf("Shell PATH line %q lacks %q", lines[0], want)
+	}
+	if strings.Contains(lines[0], "\x1b") {
+		t.Errorf("Shell PATH line carries ANSI: %q", lines[0])
 	}
 }
 
@@ -97,9 +120,7 @@ func TestStartShellPATHResolution_InvalidModeTreatedAsOff(t *testing.T) {
 	if got := os.Getenv("PATH"); got != "/usr/bin:/bin" {
 		t.Errorf("PATH changed with an invalid mode: %q", got)
 	}
-	if !strings.Contains(buf.String(), "Shell PATH:") {
-		t.Errorf("expected the invalid mode to be logged, got %q", buf.String())
-	}
+	assertOneShellPATHLine(t, buf.String(), "keeping inherited PATH")
 }
 
 func TestStartShellPATHResolution_AdoptsStandInShell(t *testing.T) {
@@ -154,5 +175,64 @@ func TestStartShellPATHResolution_FailureKeepsInheritedPATH(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "keeping inherited PATH") {
 		t.Errorf("expected failure log, got %q", buf.String())
+	}
+}
+
+// TestCronMutation_DoesNotHoldConfigLockWhileWaitingForShellPATH guards
+// against a cron handler waiting for shell PATH resolution while it holds the
+// cross-process config lock, which has no timeout: every other holder (repo
+// and sleep handlers, CLI config commands) would block behind it.
+func TestCronMutation_DoesNotHoldConfigLockWhileWaitingForShellPATH(t *testing.T) {
+	t.Setenv(config.TestEnvVar, "1") // the cron sync must not touch launchd
+	s, _ := newShellPathTestServer(t, "")
+	s.shellPATHReady = make(chan struct{})
+
+	body := `{"name":"nightly","schedule":"0 9 * * *","prompt":"hello"}`
+	req := httptest.NewRequest("POST", "/crons", strings.NewReader(body))
+	w := httptest.NewRecorder()
+	handlerDone := make(chan error, 1)
+	go func() { handlerDone <- s.handleCreateCron(w, req) }()
+
+	// Give the handler time to reach its wait.
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case err := <-handlerDone:
+		t.Fatalf("handler finished before shell PATH was ready: %v", err)
+	default:
+	}
+
+	lockTaken := make(chan func(), 1)
+	go func() {
+		release, err := config.AcquireConfigLock(s.agencDirpath)
+		if err != nil {
+			t.Errorf("AcquireConfigLock: %v", err)
+			lockTaken <- func() {}
+			return
+		}
+		lockTaken <- release
+	}()
+	select {
+	case release := <-lockTaken:
+		release()
+	case <-time.After(2 * time.Second):
+		close(s.shellPATHReady)
+		if release := <-lockTaken; release != nil {
+			release()
+		}
+		<-handlerDone
+		t.Fatal("config lock was held while the cron handler waited for shell PATH")
+	}
+
+	close(s.shellPATHReady)
+	select {
+	case err := <-handlerDone:
+		if err != nil {
+			t.Fatalf("handler: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("handler did not finish after shell PATH was ready")
+	}
+	if w.Code != 201 {
+		t.Errorf("status = %d, want 201", w.Code)
 	}
 }
