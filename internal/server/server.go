@@ -120,6 +120,12 @@ type Server struct {
 	// agencDirInfo is the agenc directory as it was when Run started. Nil if
 	// it could not be read. Written once before any goroutine starts.
 	agencDirInfo os.FileInfo
+
+	// shellPATHReady is closed when resolving PATH from the user's shell has
+	// finished, whether or not it succeeded (see shell_path.go). Set once in
+	// Run before any goroutine starts; nil when Run was not called, which
+	// waitForShellPATH treats as ready.
+	shellPATHReady chan struct{}
 }
 
 // NewServer creates a new Server instance.
@@ -216,6 +222,10 @@ func (s *Server) Run(ctx context.Context) error {
 		return stacktrace.Propagate(err, "failed to acquire server lock")
 	}
 	defer lockFile.Close()
+
+	// Resolve PATH from the user's shell in the background. Serving starts
+	// without waiting; the users of PATH wait via waitForShellPATH.
+	s.startShellPATHResolution(ctx)
 
 	// Open the database
 	dbFilepath := config.GetDatabaseFilepath(s.agencDirpath)
@@ -358,7 +368,9 @@ func (s *Server) OwnsAgencDir() bool {
 	return os.SameFile(s.agencDirInfo, currentInfo)
 }
 
-// loadConfigOnStartup reads the config, caches it, and performs initial cron sync.
+// loadConfigOnStartup reads and caches the config, then performs the initial
+// cron sync in a goroutine: the sync waits for shell PATH resolution so plists
+// get the user's PATH, and start-up must not wait with it.
 func (s *Server) loadConfigOnStartup() {
 	cfg, _, err := config.ReadAgencConfig(s.agencDirpath)
 	if err != nil {
@@ -373,9 +385,15 @@ func (s *Server) loadConfigOnStartup() {
 		return
 	}
 
-	if err := s.cronSyncer.SyncCronsToLaunchd(cfg.Crons, s.logger); err != nil {
-		s.logger.Printf("Failed to sync crons on startup: %v", err)
-	}
+	go func() {
+		s.waitForShellPATH()
+		// Sync the latest cached config, not the one read above: a config
+		// change made while resolution ran has been stored since, and must not
+		// be overwritten with the start-up copy.
+		if err := s.cronSyncer.SyncCronsToLaunchd(s.getConfig().Crons, s.logger); err != nil {
+			s.logger.Printf("Failed to sync crons on startup: %v", err)
+		}
+	}()
 }
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {

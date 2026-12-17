@@ -532,7 +532,8 @@ HTTP API server that listens on a unix socket. Serves mission lifecycle endpoint
 - `config_auto_commit.go` — config auto-commit loop (10-minute interval, git add/commit/push)
 - `handle_crons.go` — cron CRUD endpoints (`GET /crons` list, `POST /crons` create with sleepGuard, `PATCH /crons/{name}` update, `DELETE /crons/{name}` remove). All mutations acquire the config lock, read-modify-write config.yml, update cachedConfig, and trigger cron sync to launchd
 - `handle_cron_logs.go` — cron log endpoint (`GET /crons/{id}/logs`)
-- `cron_syncer.go` — cron syncer: synchronizes `config.yml` cron jobs to macOS launchd plists in `~/Library/LaunchAgents/`, reconciles orphaned plists on startup, skips writes and reloads when plist content is unchanged
+- `cron_syncer.go` — cron syncer: synchronizes `config.yml` cron jobs to macOS launchd plists in `~/Library/LaunchAgents/`, reconciles orphaned plists on startup, skips writes and reloads when plist content is unchanged. Each plist's PATH is the user's shell PATH when start-up resolution succeeded, else a fixed list (see "Shell PATH resolution at start")
+- `shell_path.go` — start-up PATH resolution: runs the user's shell once in the background via `internal/shellpath`, adopts its PATH, hands the shell's own PATH to the cron syncer, and gates the users of PATH until it finishes (see "Shell PATH resolution at start")
 - `config_watcher.go` — config watcher loop (fsnotify on `config.yml`, debounced, updates cached `AgencConfig` via `atomic.Pointer`, triggers cron sync to launchd plists, and reconciles writeable-copy watchers)
 - `pool.go` — mission-level pool logic over the terminal backend: `resolveUnlinkTargets`, `computeMissionAttached`, `countAttachedToNonPool`, `isMissionAttachedToNonPool`, and `linkedPaneIDs` / `linkedPaneSessions` (derived from the backend's `LinkedSessions`, empty on failure). No file in this package runs tmux directly; `TestNoTmuxExecInServerPackage` enforces that
 - `keybindings_writer.go` — keybindings writer loop (writes and sources tmux keybindings file on a fixed interval)
@@ -768,6 +769,15 @@ Implemented in `internal/mission/mission.go:buildClaudeCmd` and `internal/wrappe
 
 The `$AGENC_DIRPATH/config/` directory can optionally be a Git repo. The server's config auto-commit loop (`internal/server/config_auto_commit.go`) checks on a fixed interval: if there are uncommitted changes, it stages all, commits with a timestamped message, and pushes (skipping push if no `origin` remote exists). This keeps agent configuration version-controlled without manual effort.
 
+### Shell PATH resolution at start
+
+The server must find `claude` and every tool a mission needs however it was started: from a terminal, on demand by the CLI, or by a cron job whose plist carries a short fixed PATH. So right after taking its lock, `Server.Run` starts resolving PATH from the user's own shell (`internal/server/shell_path.go`, using `internal/shellpath`) and carries on starting without waiting.
+
+- **Mode:** `shellPathMode` in `config.yml` (`interactive` by default, `login`, or `off`), read once at start. Unset means `off` under `AGENC_TEST_ENV=1`. A value that cannot be read or is invalid is logged and treated as `off`.
+- **Adopt:** on success the server's own PATH becomes the shell's entries followed by any inherited entries the shell lacked, so every later lookup and child process (tmux, and through it every mission) sees it. One line in `server.log` records the mode, shell, adopted PATH and where `claude` resolves. On any failure the inherited PATH is kept and the reason logged.
+- **Gate:** resolution closes a ready channel when it finishes, success or not. The users of PATH wait on it, bounded by the shell timeout plus a margin: building a mission wrapper command (spawn, resume, reload all go through `buildWrapperResumeCmd` in `internal/server/missions.go`), the auto-summary loop before its first cycle (it runs `claude`), and every cron sync (start-up, config watcher, cron endpoints). The start-up cron sync runs in a goroutine so it never delays serving. A server built without `Run` (most unit tests) has no channel and never waits.
+- **Cron plists:** the cron syncer gets the shell's own PATH, not the merged one, so a PATH a cron-forked server inherited from a plist is never written back into plists, and a project directory on the server's PATH never reaches every cron.
+
 ### Cron scheduling
 
 Cron jobs are defined in `config.yml` under the `crons` key. Each cron has a UUID (`id` field) for stable identity. The server syncs cron configuration to macOS launchd plists in `~/Library/LaunchAgents/`.
@@ -782,6 +792,7 @@ The server's cron syncer (`internal/server/cron_syncer.go`, `internal/launchd/`)
 **Plist management:**
 - Each cron job generates a plist file: `agenc-cron.{cronUUID}.plist` (UUID-based naming prevents collision and enables reliable reverse lookup)
 - Plists contain `StartCalendarInterval` scheduling directives parsed from cron expressions
+- Plists set HOME, USER and PATH (plus `AGENC_DIRPATH` in a non-default namespace). PATH is the user's shell PATH resolved at server start, or the fixed list `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin` when that resolution failed or is off
 - Enabled crons: plist is written and loaded into launchd
 - Disabled crons: plist is unloaded from launchd (but file remains)
 - Deleted crons: plist is unloaded and file is deleted

@@ -1,0 +1,92 @@
+package server
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/shellpath"
+)
+
+// shellPATHWaitBound caps how long a waiter blocks on shell PATH resolution:
+// the shell's own timeout plus time to kill its process group. Resolution
+// always closes the channel well within it; the bound only guards against a
+// bug leaving a waiter blocked for good.
+const shellPATHWaitBound = shellpath.DefaultTimeout + 5*time.Second
+
+// startShellPATHResolution adopts the PATH of the user's shell, so the server
+// finds claude (and every tool a mission needs) however it was started — from
+// a terminal, on demand by the CLI, or by a cron job with a fixed PATH.
+//
+// It returns at once. The shell runs in a goroutine and s.shellPATHReady is
+// closed when it finishes, whether or not it succeeded; waitForShellPATH is
+// how the users of PATH (mission wrapper commands, the auto-summariser, cron
+// syncs) wait for it. On success the server's PATH becomes the shell's entries
+// followed by any inherited extras, and the cron syncer is given the shell's
+// own PATH for plists. On any failure the inherited PATH is kept.
+//
+// A shellPathMode that cannot be read or is invalid is logged and treated as
+// off: the user's shell startup files are not run when we cannot tell what the
+// user asked for.
+func (s *Server) startShellPATHResolution(ctx context.Context) {
+	ready := make(chan struct{})
+	s.shellPATHReady = ready
+
+	mode := shellpath.ModeOff
+	raw, err := config.ReadShellPathMode(s.agencDirpath)
+	if err != nil {
+		s.logger.Printf("Shell PATH: could not read shellPathMode, treating it as off: %v; keeping inherited PATH", err)
+	} else if m, err := config.EffectiveShellPathMode(raw, config.IsTestEnv()); err != nil {
+		s.logger.Printf("Shell PATH: %v, treating it as off; keeping inherited PATH", err)
+	} else {
+		mode = m
+	}
+	if mode == shellpath.ModeOff {
+		close(ready)
+		return
+	}
+
+	go func() {
+		defer close(ready)
+
+		shell, err := shellpath.UserShell(os.Getenv)
+		if err != nil {
+			s.logger.Printf("Shell PATH: cannot determine the user's shell: %v; keeping inherited PATH", err)
+			return
+		}
+		resolved, err := shellpath.Resolve(ctx, shellpath.Options{Shell: shell, Mode: mode})
+		if err != nil {
+			s.logger.Printf("Shell PATH: %v; keeping inherited PATH", err)
+			return
+		}
+		merged := shellpath.Merge(resolved, os.Getenv("PATH"))
+		if err := os.Setenv("PATH", merged); err != nil {
+			s.logger.Printf("Shell PATH: cannot set PATH: %v; keeping inherited PATH", err)
+			return
+		}
+		s.cronSyncer.SetPlistPATH(resolved)
+
+		claudePath := "not found"
+		if p, err := exec.LookPath("claude"); err == nil {
+			claudePath = p
+		}
+		s.logger.Printf("Shell PATH: mode=%s shell=%s PATH=%s; claude=%s; set shellPathMode: off to keep the inherited PATH",
+			mode, shell, merged, claudePath)
+	}()
+}
+
+// waitForShellPATH blocks until shell PATH resolution has finished, bounded by
+// shellPATHWaitBound. It returns at once when resolution was never started
+// (a Server built without Run, as in most unit tests).
+func (s *Server) waitForShellPATH() {
+	if s.shellPATHReady == nil {
+		return
+	}
+	select {
+	case <-s.shellPATHReady:
+	case <-time.After(shellPATHWaitBound):
+		s.logger.Printf("Shell PATH: still resolving after %v; continuing with the current PATH", shellPATHWaitBound)
+	}
+}

@@ -222,7 +222,9 @@ func (s *Server) handleDeleteCron(w http.ResponseWriter, r *http.Request) error 
 }
 
 // syncCronsAfterMutation triggers a launchd cron sync after a cron mutation.
+// It waits for shell PATH resolution first so the plists get the user's PATH.
 func (s *Server) syncCronsAfterMutation(cfg *config.AgencConfig) {
+	s.waitForShellPATH()
 	if err := s.cronSyncer.SyncCronsToLaunchd(cfg.Crons, s.logger); err != nil {
 		s.logger.Printf("Failed to sync crons after mutation: %v", err)
 	}
