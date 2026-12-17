@@ -19,6 +19,7 @@ import (
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
 	"github.com/odyssey/agenc/internal/mission"
+	"github.com/odyssey/agenc/internal/rex"
 	"github.com/odyssey/agenc/internal/terminal"
 )
 
@@ -654,6 +655,9 @@ func (s *Server) fillTerminalLocation(resp *MissionResponse, missionRecord *data
 type windowLocator interface {
 	WindowLocation(paneID string) (sessionID, windowID string, err error)
 }
+
+// The type assertion on s.terminal must never silently stop matching.
+var _ windowLocator = (*rex.Backend)(nil)
 
 // createCronTriggeredNotification inserts a notification linked to the
 // just-created mission. Failures are logged and never propagated — the
