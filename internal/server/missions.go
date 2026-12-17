@@ -55,6 +55,13 @@ type MissionResponse struct {
 	// custom_title > agenc_custom_title > auto_summary. Empty if no session exists.
 	ResolvedSessionTitle string `json:"resolved_session_title"`
 
+	// TerminalSessionID and TerminalWindowID say where a just-created mission's
+	// window landed. Only the create handler sets them, and only for a
+	// non-headless create that linked the window into a user session on a
+	// backend that can report it (Rex). Empty everywhere else.
+	TerminalSessionID string `json:"terminal_session_id,omitempty"`
+	TerminalWindowID  string `json:"terminal_window_id,omitempty"`
+
 	// IsAdjutant is true if the mission has a .adjutant marker file.
 	IsAdjutant bool `json:"is_adjutant"`
 
@@ -615,8 +622,37 @@ func (s *Server) handleCreateMission(w http.ResponseWriter, r *http.Request) err
 		s.createCronTriggeredNotification(missionRecord, req)
 	}
 
-	writeJSON(w, http.StatusCreated, toMissionResponse(missionRecord))
+	resp := toMissionResponse(missionRecord)
+	s.fillTerminalLocation(&resp, missionRecord, req)
+
+	writeJSON(w, http.StatusCreated, resp)
 	return nil
+}
+
+// fillTerminalLocation sets resp's terminal session and window IDs when the
+// new mission's window was linked into a user session and the backend can say
+// where it is. A lookup failure is logged and leaves the fields empty.
+func (s *Server) fillTerminalLocation(resp *MissionResponse, missionRecord *database.Mission, req CreateMissionRequest) {
+	if req.Headless || missionRecord.TmuxPane == nil || len(s.resolveLinkSessions(req)) == 0 {
+		return
+	}
+	locator, ok := s.terminal.(windowLocator)
+	if !ok {
+		return
+	}
+	sessionID, windowID, err := locator.WindowLocation(*missionRecord.TmuxPane)
+	if err != nil {
+		s.logger.Printf("Warning: failed to locate window of mission %s: %v", missionRecord.ShortID, err)
+		return
+	}
+	resp.TerminalSessionID = sessionID
+	resp.TerminalWindowID = windowID
+}
+
+// windowLocator is implemented by terminal backends that can say which session
+// and window hold a pane. It is optional, so the Backend interface stays small.
+type windowLocator interface {
+	WindowLocation(paneID string) (sessionID, windowID string, err error)
 }
 
 // createCronTriggeredNotification inserts a notification linked to the
@@ -898,6 +934,7 @@ func (s *Server) spawnWrapper(missionRecord *database.Mission, req CreateMission
 	if err := s.db.SetTmuxPane(missionRecord.ID, paneID); err != nil {
 		s.logger.Printf("Warning: failed to store pane ID for mission %s: %v", missionRecord.ShortID, err)
 	}
+	missionRecord.TmuxPane = &paneID
 
 	if !req.Headless {
 		for _, session := range s.resolveLinkSessions(req) {

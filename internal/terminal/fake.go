@@ -16,6 +16,9 @@ type Fake struct {
 	PoolName      string           // session SessionOfPane reports for a pane no user session shows
 	CarriesStatus bool             // returned by TitleCarriesStatus
 
+	LocationSessionID string // session ID WindowLocation reports
+	LocationWindowID  string // window ID WindowLocation reports
+
 	Titles    map[string]string   // paneID -> last applied title
 	Keys      map[string][]string // paneID -> every key sent
 	Respawned map[string]int      // paneID -> successful RespawnPane calls
@@ -47,6 +50,15 @@ func (f *FakePaster) Paste(paneID, text string) error {
 	}
 	f.Pasted[paneID] = append(f.Pasted[paneID], text)
 	return nil
+}
+
+// WindowLocation returns the configured session and window IDs after the usual
+// Fake error injection (the call name is "WindowLocation").
+func (f *Fake) WindowLocation(paneID string) (string, string, error) {
+	if err := f.call("WindowLocation"); err != nil {
+		return "", "", err
+	}
+	return f.LocationSessionID, f.LocationWindowID, nil
 }
 
 // NewFake returns an empty Fake.
