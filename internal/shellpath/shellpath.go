@@ -2,8 +2,9 @@
 // so a daemon started with a minimal environment (launchd, cron) can find the
 // same tools the user's terminal does.
 //
-// Only PATH is ever read from the shell. Nothing else the shell prints is
-// returned or logged.
+// Only PATH is ever read from the shell. Nothing else the shell prints, on
+// stdout or stderr, is returned or logged: startup files can print secrets
+// (a `set -x` echoing an exported token, say), and errors reach the log.
 package shellpath
 
 import (
@@ -11,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,9 +46,6 @@ const (
 	// waitDelay bounds how long Wait lingers for a child still holding the
 	// output pipe after the process group has been killed.
 	waitDelay = 2 * time.Second
-
-	// maxStderrBytes is the most shell stderr an error may carry.
-	maxStderrBytes = 200
 )
 
 // script prints PATH between markers using absolute paths, so it does not
@@ -73,6 +72,9 @@ type Options struct {
 	Timeout time.Duration
 	// Env is the environment the shell runs with; nil means os.Environ().
 	Env []string
+	// Dir is the working directory the shell runs in; empty means the
+	// caller's.
+	Dir string
 }
 
 // Resolve runs the shell and returns its sanitised PATH.
@@ -106,16 +108,21 @@ func Resolve(ctx context.Context, opts Options) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
 	cmd := exec.CommandContext(ctx, opts.Shell, args...)
 	cmd.Env = opts.Env
 	if cmd.Env == nil {
 		cmd.Env = os.Environ()
 	}
+	cmd.Dir = opts.Dir
 	cmd.Stdin = nil // /dev/null
 	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Discarded: it may carry secrets, and errors reach the server log.
+	cmd.Stderr = io.Discard
+	// Setsid makes a new session and process group (so killing -pid reaches
+	// every child) and detaches the shell from any controlling terminal, so a
+	// server run in the foreground cannot have the shell stop on SIGTTIN.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		// Kill the whole group: rc files may leave background children.
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -134,29 +141,18 @@ func Resolve(ctx context.Context, opts Options) (string, error) {
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("shell timed out after %s", timeout)
 		}
-		return "", fmt.Errorf("shell failed: %w%s", runErr, stderrSuffix(stderr.Bytes()))
+		return "", fmt.Errorf("shell failed: %w", runErr)
 	}
 
 	raw, err := Parse(stdout.Bytes())
 	if err != nil {
-		return "", fmt.Errorf("%w%s", err, stderrSuffix(stderr.Bytes()))
+		return "", err
 	}
 	path := Sanitize(raw)
 	if path == "" {
 		return "", errors.New("shell PATH is empty after sanitising")
 	}
 	return path, nil
-}
-
-func stderrSuffix(b []byte) string {
-	b = bytes.TrimSpace(b)
-	if len(b) == 0 {
-		return ""
-	}
-	if len(b) > maxStderrBytes {
-		b = b[:maxStderrBytes]
-	}
-	return ": " + string(b)
 }
 
 // Parse extracts the text between the first BEGIN marker line and the next END

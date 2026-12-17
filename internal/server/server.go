@@ -402,9 +402,12 @@ func (s *Server) loadConfigOnStartup(ctx context.Context) {
 
 // syncCachedCrons syncs the crons of the latest cached config to launchd. The
 // cache is read and the sync run under cronSyncMu, so syncs are serialised and
-// each one uses the newest config stored before it began: an older config can
-// never be synced after a newer one, which would unload and delete the plist
-// of a cron just added.
+// each one uses the newest config stored before it began. That does not stop
+// every reordering: the config watcher reads config.yml and stores it outside
+// cronSyncMu, so it can store, and then sync, a config older than one a cron
+// endpoint has just written, briefly unloading a cron just added. The
+// endpoint's write fires the watcher again, so the newer config is synced
+// about ingestDebounce (500ms) later.
 func (s *Server) syncCachedCrons() error {
 	s.cronSyncMu.Lock()
 	defer s.cronSyncMu.Unlock()

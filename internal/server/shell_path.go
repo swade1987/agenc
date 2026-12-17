@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/odyssey/agenc/internal/config"
@@ -16,6 +17,24 @@ import (
 // bug leaving a waiter blocked for good.
 const shellPATHWaitBound = shellpath.DefaultTimeout + 5*time.Second
 
+// shellStartPATH is the PATH the user's shell is started with: the default
+// login(1) gives a fresh terminal. Login shells keep inherited PATH entries
+// (macOS path_helper appends them), so starting the shell with the server's
+// own PATH would carry whatever the server inherited into the plists, and
+// from there into every cron-forked server for ever.
+const shellStartPATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+// shellEnv returns environ with PATH replaced by shellStartPATH.
+func shellEnv(environ []string) []string {
+	env := make([]string, 0, len(environ)+1)
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "PATH=") {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "PATH="+shellStartPATH)
+}
+
 // startShellPATHResolution adopts the PATH of the user's shell, so the server
 // finds claude (and every tool a mission needs) however it was started — from
 // a terminal, on demand by the CLI, or by a cron job with a fixed PATH.
@@ -23,9 +42,12 @@ const shellPATHWaitBound = shellpath.DefaultTimeout + 5*time.Second
 // It returns at once. The shell runs in a goroutine and s.shellPATHReady is
 // closed when it finishes, whether or not it succeeded; waitForShellPATH is
 // how the users of PATH (mission wrapper commands, the auto-summariser, cron
-// syncs) wait for it. On success the server's PATH becomes the shell's entries
-// followed by any inherited extras, and the cron syncer is given the shell's
-// own PATH for plists. On any failure the inherited PATH is kept.
+// syncs) wait for it. The shell starts from shellStartPATH in $HOME, as a fresh
+// terminal would, so neither the server's inherited PATH nor its working
+// directory (direnv, mise) shapes the result. On success the server's PATH
+// becomes the shell's entries followed by any inherited extras, and the cron
+// syncer is given the shell's own PATH for plists. On any failure the
+// inherited PATH is kept.
 //
 // A shellPathMode that cannot be read or is invalid is logged and treated as
 // off: the user's shell startup files are not run when we cannot tell what the
@@ -62,7 +84,13 @@ func (s *Server) startShellPATHResolution(ctx context.Context) {
 			s.logger.Printf("Shell PATH: cannot determine the user's shell: %v; keeping inherited PATH", err)
 			return
 		}
-		resolved, err := shellpath.Resolve(ctx, shellpath.Options{Shell: shell, Mode: mode})
+		home, _ := os.UserHomeDir() // empty on failure: run in the server's directory
+		resolved, err := shellpath.Resolve(ctx, shellpath.Options{
+			Shell: shell,
+			Mode:  mode,
+			Env:   shellEnv(os.Environ()),
+			Dir:   home,
+		})
 		if err != nil {
 			s.logger.Printf("Shell PATH: %v; keeping inherited PATH", err)
 			return

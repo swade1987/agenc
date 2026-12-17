@@ -154,6 +154,51 @@ func TestStartShellPATHResolution_AdoptsStandInShell(t *testing.T) {
 	}
 }
 
+// The shell must not see the server's inherited PATH: login shells keep
+// inherited entries (macOS path_helper appends them), so they would flow into
+// the plists and, through a cron-forked server, back again for ever.
+func TestStartShellPATHResolution_ShellGetsCleanPATHAndRunsInHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wantHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shellDir := t.TempDir()
+	cwdFile := filepath.Join(shellDir, "cwd")
+	shell := filepath.Join(shellDir, "echo-path-shell")
+	// Prints the PATH it received, plus one entry of its own, and records its
+	// working directory.
+	body := "#!/bin/sh\n/bin/pwd -P > " + cwdFile + "\n/bin/echo __AGENC_PATH_BEGIN__\n/bin/echo \"/shell/bin:$PATH\"\n/bin/echo __AGENC_PATH_END__\n"
+	if err := os.WriteFile(shell, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", "/stale/entry:/usr/bin:/bin")
+
+	s, _ := newShellPathTestServer(t, "shellPathMode: login\n")
+	s.startShellPATHResolution(context.Background())
+	waitReady(t, s, 15*time.Second)
+
+	plist := s.cronSyncer.plistPATHValue()
+	if want := "/shell/bin:/usr/bin:/bin:/usr/sbin:/sbin"; plist != want {
+		t.Errorf("plist PATH = %q, want %q", plist, want)
+	}
+	if strings.Contains(plist, "/stale/entry") {
+		t.Errorf("plist PATH carries the inherited entry: %q", plist)
+	}
+	if got := os.Getenv("PATH"); !strings.Contains(got, "/stale/entry") || !strings.HasPrefix(got, "/shell/bin:") {
+		t.Errorf("server PATH = %q, want the shell's entries then /stale/entry", got)
+	}
+	cwd, err := os.ReadFile(cwdFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(cwd)); got != wantHome {
+		t.Errorf("shell ran in %q, want HOME %q", got, wantHome)
+	}
+}
+
 func TestStartShellPATHResolution_FailureKeepsInheritedPATH(t *testing.T) {
 	shellDir := t.TempDir()
 	shell := filepath.Join(shellDir, "failing-shell")

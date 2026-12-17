@@ -44,11 +44,12 @@ type CronSyncer struct {
 // PATH is unknown (resolution failed, or shellPathMode is off).
 const fallbackCronPATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
-// SetPlistPATH sets the PATH written into cron plists. Pass the shell's
-// resolved PATH, not the server's merged PATH: a cron-forked server inherits
-// the plist's PATH and would merge it back, so a merged value would keep
-// entries in plists forever and copy a project directory that happened to be
-// on the server's PATH into every cron.
+// SetPlistPATH sets the PATH written into cron plists. Pass the PATH the
+// shell returned when started from a clean PATH (startShellPATHResolution
+// starts it from shellStartPATH), not the server's merged PATH: a cron-forked
+// server inherits the plist's PATH, so anything inherited that reached the
+// plists would stay in them for ever, and a project directory that happened
+// to be on the server's PATH would spread to every cron.
 func (s *CronSyncer) SetPlistPATH(path string) {
 	s.plistPATHMu.Lock()
 	defer s.plistPATHMu.Unlock()

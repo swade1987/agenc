@@ -209,17 +209,57 @@ func TestResolve_BackgroundChildHoldingPipe(t *testing.T) {
 	}
 }
 
-func TestResolve_NonZeroExit(t *testing.T) {
+// A startup file running `set -x` can print an exported token to stderr, and
+// errors reach the server log, so no error may carry the shell's stderr.
+func TestResolve_NonZeroExitKeepsStderrOutOfError(t *testing.T) {
 	sh := filepath.Join(t.TempDir(), "failshell")
-	if err := os.WriteFile(sh, []byte("#!/bin/sh\necho oops >&2\nexit 3\n"), 0o755); err != nil {
+	if err := os.WriteFile(sh, []byte("#!/bin/sh\necho SECRET_TOKEN=s3cr3t >&2\nexit 3\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Resolve(context.Background(), Options{Shell: sh, Mode: ModeLogin, Env: []string{"PATH=/bin"}})
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if !strings.Contains(err.Error(), "oops") {
-		t.Errorf("error should carry stderr: %v", err)
+	if strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "SECRET_TOKEN") {
+		t.Errorf("error carries the shell's stderr: %v", err)
+	}
+	if !strings.Contains(err.Error(), "exit status 3") {
+		t.Errorf("error should name the exit status: %v", err)
+	}
+}
+
+func TestResolve_NoMarkersKeepsStderrOutOfError(t *testing.T) {
+	sh := filepath.Join(t.TempDir(), "nomarkers")
+	if err := os.WriteFile(sh, []byte("#!/bin/sh\necho SECRET_TOKEN=s3cr3t >&2\necho nothing\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Resolve(context.Background(), Options{Shell: sh, Mode: ModeLogin, Env: []string{"PATH=/bin"}})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "nothing") {
+		t.Errorf("error carries shell output: %v", err)
+	}
+}
+
+func TestResolve_RunsInDir(t *testing.T) {
+	dir := t.TempDir()
+	want, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The stand-in prints its working directory as the "PATH".
+	sh := filepath.Join(t.TempDir(), "pwdshell")
+	body := "#!/bin/sh\n/bin/echo __AGENC_PATH_BEGIN__\n/bin/pwd -P\n/bin/echo __AGENC_PATH_END__\n"
+	if err := os.WriteFile(sh, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Resolve(context.Background(), Options{Shell: sh, Mode: ModeLogin, Dir: dir, Env: []string{"PATH=/bin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Errorf("shell ran in %q, want %q", got, want)
 	}
 }
 
