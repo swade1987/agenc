@@ -15,8 +15,8 @@ Global Constraints
 ------------------
 
 - Shell command, exactly: `<shell> -l -i -c '/bin/echo __AGENC_PATH_BEGIN__; /usr/bin/printenv PATH; /bin/echo __AGENC_PATH_END__'` in `interactive` mode; the same without `-i` in `login` mode.
-- Timeout 10 seconds (`shellpath.DefaultTimeout`). Stdin `/dev/null`, no terminal, `Setpgid: true`, the whole process group killed on timeout, `cmd.WaitDelay` set so a child holding the pipe cannot hang `Wait`.
-- Only PATH is read. Never log the shell's stdout other than the extracted PATH; a failure log may include at most 200 bytes of stderr.
+- Timeout 10 seconds (`shellpath.DefaultTimeout`). Stdin `/dev/null`, no terminal, `Setsid: true` (changed from `Setpgid` in the final review, to detach from any controlling terminal), the whole process group killed on timeout, `cmd.WaitDelay` set so a child holding the pipe cannot hang `Wait`.
+- Only PATH is read. Never log the shell's stdout other than the extracted PATH. Stderr is discarded entirely (the final review removed a planned 200-byte stderr excerpt, which could leak a secret from a `set -x` startup file into the log).
 - The fallback plist PATH stays exactly `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`.
 - In the test environment (`config.IsTestEnv()`), an unset `shellPathMode` means `off`.
 - Repo rules (CLAUDE.md): build and test only via `make check` / `make build` / `make e2e`; command stdout carries no ANSI escapes; help text and docs name only real flags and keys, and every `config.yml` example must parse against `AgencConfig`; never hardcode `~/.agenc`; update `docs/system-architecture.md` for the new package; commits are Conventional Commits with `git commit -s`.

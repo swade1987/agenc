@@ -17,7 +17,7 @@ Goals
 
 - A daemon started by a cron job, a terminal, or anything else, ends up with the PATH the user's own shell would give it.
 - Cron plists carry that PATH instead of the fixed list, so a cron-fired command, and a daemon it forks, start from the user's PATH.
-- It works for users who configure PATH where Claude Code's install docs tell them to: `~/.zshrc` or `~/.bashrc`.
+- It works for users who configure PATH where Claude Code's install docs tell them to: `~/.zshrc`, or for bash, `~/.bashrc` when `~/.bash_profile` sources it. Verified with macOS `/bin/bash` 3.2: `bash -l -i -c` reads `~/.bash_profile` but not `~/.bashrc`, so a PATH line only in `~/.bashrc` is seen only when `~/.bash_profile` sources that file. The user docs tell bash users so.
 - Running the user's shell is visible, bounded, and can be turned off.
 
 Non-goals
@@ -62,8 +62,9 @@ The daemon reads it once, at start. In the test environment (`AGENC_TEST_ENV=1`)
 ### Running it
 
 - Command: `<shell> -l -i -c '<marker>; /usr/bin/printenv PATH; <marker>'` (no `-i` in `login` mode). Absolute `/usr/bin/printenv` so the shell's own builtins and aliases play no part, and so shells whose `env` is not the POSIX one still print `PATH=...` text. Only PATH is printed. The markers let the daemon find PATH among anything the startup files print.
-- No terminal, stdin from `/dev/null`, a new process group, and a 10-second timeout (VS Code's default). On timeout the whole process group is killed, so a startup file that leaves a background child holding the output pipe cannot hang the daemon.
-- The shell's stderr is discarded except for a short excerpt in the log line when resolution fails. Nothing else from the shell's output is logged.
+- No terminal, stdin from `/dev/null`, a new session (`setsid`, so a new process group with no controlling terminal), and a 10-second timeout (VS Code's default). On timeout the whole process group is killed, so a startup file that leaves a background child holding the output pipe cannot hang the daemon.
+- The environment is the daemon's own with PATH replaced by `/usr/bin:/bin:/usr/sbin:/sbin` (the default login(1) gives a fresh terminal), and the working directory is `$HOME`. Login shells keep inherited PATH entries (macOS path_helper appends them; checked with zsh and bash: an inherited `/stale/entry` came out at the end of PATH), so starting from the daemon's PATH would carry what the daemon inherited into the result, and from there into the plists. Starting in `$HOME` keeps a directory-triggered tool (direnv, mise) from adding the daemon's working directory's entries.
+- The shell's stderr is discarded entirely, and errors name only the failure kind and exit status: a startup file running `set -x` can print an exported token to stderr, and errors reach the log. Nothing from the shell's output except PATH is used or logged.
 
 ### Using the result
 
