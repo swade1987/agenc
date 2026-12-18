@@ -302,7 +302,7 @@ AgenC still layers its own operational plumbing (hooks, permissions, sandbox soc
 When Missions Cannot Start Claude
 ---------------------------------
 
-The server, not the user's shell, decides which `claude` binary missions run, so "it works in my terminal" says little about why a mission fails to start or session titles stop appearing. Run `agenc doctor` before guessing: it reports the path the server resolved for claude and which source supplied it, what `claude --version` printed, the server's `PATH` and where that came from, and whether the CLI and server versions match.
+The server, not the user's shell, decides which `claude` binary missions run, so "it works in my terminal" says little about why a mission fails to start or session titles stop appearing. Run `agenc doctor` before guessing: it reports the path the server resolved for claude and which source supplied it, what claude reported as its version, the server's `PATH` and where that came from, and whether the CLI and server versions match.
 
 The server looks in this order: the `AGENC_CLAUDE_BIN` environment variable, the `claudeBinary` config key, its own `PATH`, then the usual install locations. An override that points at a missing or non-executable file is reported as an error, never skipped.
 

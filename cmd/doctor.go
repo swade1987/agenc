@@ -30,7 +30,7 @@ Sections:
                 its effective shellPathMode, and where its PATH came from
   PATH          the server's PATH, one entry per line
   claude        where claude resolves, from which source (env, config, PATH
-                or fallback), and what 'claude --version' prints (5-second limit)
+                or fallback), and what claude reports as its version (5-second limit)
   Checks        one OK or -- line per check
 
 The server does the work; doctor never starts it. When the server is not
@@ -65,12 +65,12 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		return stacktrace.Propagate(err, "failed to get agenc directory path")
 	}
 
-	resp, serverErr := fetchDoctorReport(agencDirpath)
+	state := fetchDoctorReport(agencDirpath)
 	var local doctorLocalView
-	if serverErr != nil {
+	if state.report == nil {
 		local = localDoctorView(agencDirpath)
 	}
-	failed := renderDoctorReport(os.Stdout, version.Version, resp, serverErr, local)
+	failed := renderDoctorReport(os.Stdout, version.Version, state, local)
 
 	fmt.Println()
 	fmt.Println("Local configuration (advisory; does not change the exit code)")
@@ -87,19 +87,41 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// doctorServerState is what doctor learned from the server. report is set
+// when GET /doctor answered. Otherwise err says why not, in one line, and
+// health is set when the server is running but predates GET /doctor.
+type doctorServerState struct {
+	report *server.DoctorResponse
+	health *server.HealthResponse
+	err    error
+}
+
 // fetchDoctorReport asks the running server for GET /doctor. It does not
 // start a server: doctor reports on the server that is running, and one it
 // started from this shell would inherit this shell's PATH and hide the
 // problem being diagnosed.
-func fetchDoctorReport(agencDirpath string) (*server.DoctorResponse, error) {
+func fetchDoctorReport(agencDirpath string) doctorServerState {
 	if !server.IsRunning(config.GetServerPIDFilepath(agencDirpath)) {
-		return nil, errors.New("the AgenC server is not running")
+		return doctorServerState{err: errors.New("the AgenC server is not running")}
 	}
-	resp, err := server.NewClient(config.GetServerSocketFilepath(agencDirpath)).GetDoctor()
-	if err != nil {
-		return nil, fmt.Errorf("the AgenC server did not answer: %v", err)
+	return queryDoctor(server.NewClient(config.GetServerSocketFilepath(agencDirpath)))
+}
+
+// queryDoctor calls GET /doctor. A 404 means a server older than the CLI,
+// which has no such route; GET /health, as checkServerVersion uses, then
+// gives its version so the report can say to restart it. Errors are cut to
+// their first line: the client's carry a stack trace on the lines after.
+func queryDoctor(client *server.Client) doctorServerState {
+	resp, err := client.GetDoctor()
+	if err == nil {
+		return doctorServerState{report: resp}
 	}
-	return resp, nil
+	if server.IsNotFound(err) {
+		if health, herr := client.GetHealth(); herr == nil {
+			return doctorServerState{health: health, err: errors.New("the AgenC server has no doctor endpoint; it predates this CLI")}
+		}
+	}
+	return doctorServerState{err: fmt.Errorf("the AgenC server did not answer: %s", firstLineOf(err.Error()))}
 }
 
 // doctorLocalView is the CLI's own view, shown only when the server cannot
@@ -128,23 +150,32 @@ func localDoctorView(agencDirpath string) doctorLocalView {
 }
 
 // renderDoctorReport writes the report as plain text, with no ANSI escapes,
-// and returns whether any check failed. resp is nil when serverErr says why
-// the server could not be asked; local is then what is shown instead.
-func renderDoctorReport(w io.Writer, cliVersion string, resp *server.DoctorResponse, serverErr error, local doctorLocalView) bool {
+// and returns whether any check failed. When state has no report, local is
+// what is shown in place of the server's view.
+func renderDoctorReport(w io.Writer, cliVersion string, state doctorServerState, local doctorLocalView) bool {
 	fmt.Fprintln(w, "AgenC CLI")
 	fmt.Fprintf(w, "  version: %s\n", cliVersion)
 	fmt.Fprintln(w)
 
+	resp := state.report
 	if resp == nil {
 		fmt.Fprintln(w, "AgenC server")
-		fmt.Fprintf(w, "  not reachable: %v\n", serverErr)
-		fmt.Fprintf(w, "  Start it with '%s %s %s' and run '%s %s' again. Until then, what follows is\n",
-			agencCmdStr, serverCmdStr, startCmdStr, agencCmdStr, doctorCmdStr)
+		var checks []server.DoctorCheck
+		if state.health != nil {
+			// Running, but too old to answer: say to restart, not to start.
+			checks = append(checks, outdatedServerVersionCheck(w, state.health.Version, cliVersion, state.err))
+			fmt.Fprintf(w, "  Restart it with '%s %s %s' and run '%s %s' again. Until then, what follows is\n",
+				agencCmdStr, serverCmdStr, restartCmdStr, agencCmdStr, doctorCmdStr)
+		} else {
+			fmt.Fprintf(w, "  not reachable: %s\n", firstLineOf(state.err.Error()))
+			checks = append(checks, server.DoctorCheck{Name: "server reachable", Detail: state.err.Error()})
+			fmt.Fprintf(w, "  Start it with '%s %s %s' and run '%s %s' again. Until then, what follows is\n",
+				agencCmdStr, serverCmdStr, startCmdStr, agencCmdStr, doctorCmdStr)
+		}
 		fmt.Fprintln(w, "  this shell's own view, which may differ from what the server would find.")
 		fmt.Fprintln(w)
 		writeDoctorPATH(w, "PATH (this shell)", local.Path)
 		writeDoctorClaude(w, "claude (as this shell resolves it)", local.Claude, false)
-		checks := []server.DoctorCheck{{Name: "server reachable", Detail: serverErr.Error()}}
 		if local.Claude.Error != "" {
 			checks = append(checks, server.DoctorCheck{Name: "claude resolves (this shell)", Detail: firstLineOf(local.Claude.Error)})
 		} else {
@@ -169,6 +200,23 @@ func renderDoctorReport(w io.Writer, cliVersion string, resp *server.DoctorRespo
 	writeDoctorPATH(w, "PATH", resp.Path)
 	writeDoctorClaude(w, "claude", resp.Claude, true)
 	return writeDoctorChecks(w, append(append([]server.DoctorCheck{}, resp.Checks...), versionCheck))
+}
+
+// outdatedServerVersionCheck prints the version line of a server that is
+// running but has no GET /doctor, and returns its failed version check. The
+// check fails even when the versions match: such a server is a build from
+// before doctor whose version string did not change.
+func outdatedServerVersionCheck(w io.Writer, serverVersion, cliVersion string, why error) server.DoctorCheck {
+	check := server.DoctorCheck{Name: "server version matches CLI"}
+	if warning := serverVersionWarning(serverVersion, cliVersion); warning != "" {
+		fmt.Fprintf(w, "  version: %s  (differs from the CLI's %s)\n", serverVersion, cliVersion)
+		check.Detail = strings.TrimSpace(strings.TrimPrefix(warning, "⚠"))
+	} else {
+		fmt.Fprintf(w, "  version: %s\n", serverVersion)
+		check.Detail = fmt.Sprintf("%s. Run '%s %s %s' to upgrade.", why, agencCmdStr, serverCmdStr, restartCmdStr)
+	}
+	fmt.Fprintf(w, "  %s\n", why)
+	return check
 }
 
 // writeDoctorPATH prints a PATH one entry per line under title.
@@ -215,7 +263,8 @@ func writeDoctorChecks(w io.Writer, checks []server.DoctorCheck) bool {
 			marker = "--"
 			failed = true
 		}
-		fmt.Fprintf(w, "  %s  %s: %s\n", marker, c.Name, c.Detail)
+		// One line per check: the full text, if any, is shown elsewhere.
+		fmt.Fprintf(w, "  %s  %s: %s\n", marker, c.Name, firstLineOf(c.Detail))
 	}
 	return failed
 }

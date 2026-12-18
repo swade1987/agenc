@@ -179,8 +179,11 @@ func TestHandleDoctorBeforeShellPATHResolutionRan(t *testing.T) {
 	claude := writeStandInClaude(t, "echo 1.0.0\n")
 	s := doctorTestServer(t, "claudeBinary: "+claude+"\n")
 	resp := runDoctor(t, s)
-	if resp.ShellPathMode == "" || resp.PathSource == "" {
-		t.Errorf("shell PATH fields empty: mode %q, source %q", resp.ShellPathMode, resp.PathSource)
+	if resp.ShellPathMode != "unknown" {
+		t.Errorf("shell_path_mode = %q, want unknown", resp.ShellPathMode)
+	}
+	if resp.PathSource != "unknown: shell PATH resolution has not run" {
+		t.Errorf("path_source = %q, want the unknown source", resp.PathSource)
 	}
 }
 

@@ -13,7 +13,7 @@ Sections:
                 its effective shellPathMode, and where its PATH came from
   PATH          the server's PATH, one entry per line
   claude        where claude resolves, from which source (env, config, PATH
-                or fallback), and what 'claude --version' prints (5-second limit)
+                or fallback), and what claude reports as its version (5-second limit)
   Checks        one OK or -- line per check
 
 The server does the work; doctor never starts it. When the server is not
