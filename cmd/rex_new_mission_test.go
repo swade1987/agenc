@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/odyssey/agenc/internal/rex"
 	"github.com/odyssey/agenc/internal/server"
@@ -30,6 +31,7 @@ func newNewMissionHarness(t *testing.T) *newMissionHarness {
 		resolveReference: func(input string) (string, error) {
 			return "github.com/resolved/" + input, nil
 		},
+		resolveTimeout: time.Minute,
 		create: func(req server.CreateMissionRequest) (*server.MissionResponse, error) {
 			h.created = append(h.created, req)
 			return &server.MissionResponse{TerminalSessionID: "session:s", TerminalWindowID: "window:w"}, nil
@@ -196,5 +198,40 @@ func TestCreateMission_ResolveErrorCreatesNothing(t *testing.T) {
 	}
 	if len(h.created) != 0 || h.stdout.Len() != 0 {
 		t.Errorf("created %v, stdout %q", h.created, h.stdout.String())
+	}
+}
+
+// A reference that takes too long to resolve fails with a one-line message
+// well before Rex's own limit, and creates nothing.
+func TestCreateMission_SlowResolveTimesOut(t *testing.T) {
+	h := newNewMissionHarness(t)
+	release := make(chan struct{})
+	defer close(release)
+	h.n.resolveReference = func(input string) (string, error) {
+		<-release
+		return "github.com/resolved/" + input, nil
+	}
+	h.n.resolveTimeout = 20 * time.Millisecond
+	start := time.Now()
+	err := h.n.createMission("github:a/b", "block:abc")
+	if err == nil || err.Error() != "Fetching a/b took too long; try again." {
+		t.Fatalf("err = %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("took %v, want about the timeout", elapsed)
+	}
+	if len(h.created) != 0 || h.stdout.Len() != 0 {
+		t.Errorf("created %v, stdout %q", h.created, h.stdout.String())
+	}
+}
+
+// The production timeout leaves room under the 25 s the generated agenc.lua
+// waits for create-mission.
+func TestRexReferenceResolveTimeout_UnderLuaLimit(t *testing.T) {
+	if rexReferenceResolveTimeout <= 0 || rexReferenceResolveTimeout > 20*time.Second {
+		t.Errorf("rexReferenceResolveTimeout = %v", rexReferenceResolveTimeout)
+	}
+	if got := newRexNewMission().resolveTimeout; got != rexReferenceResolveTimeout {
+		t.Errorf("newRexNewMission().resolveTimeout = %v", got)
 	}
 }

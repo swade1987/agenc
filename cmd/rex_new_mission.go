@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
@@ -78,6 +79,12 @@ func init() {
 	}
 }
 
+// rexReferenceResolveTimeout bounds how long create-mission waits for a
+// github:<ref> choice to resolve (and clone). The generated agenc.lua waits 25 s
+// for create-mission and then says the mission is still starting, which would be
+// false while no mission has been requested yet, so this fails first.
+const rexReferenceResolveTimeout = 20 * time.Second
+
 // rexNewMission is the native New Mission picker's back end, with its
 // collaborators injectable.
 type rexNewMission struct {
@@ -86,8 +93,10 @@ type rexNewMission struct {
 	listRepos func() []string
 	// resolveReference turns a repo reference into a library repo name.
 	resolveReference func(input string) (string, error)
-	create           func(server.CreateMissionRequest) (*server.MissionResponse, error)
-	stdout           io.Writer
+	// resolveTimeout bounds resolveReference; see rexReferenceResolveTimeout.
+	resolveTimeout time.Duration
+	create         func(server.CreateMissionRequest) (*server.MissionResponse, error)
+	stdout         io.Writer
 }
 
 func newRexNewMission() rexNewMission {
@@ -108,6 +117,7 @@ func newRexNewMission() rexNewMission {
 			}
 			return result.RepoName, nil
 		},
+		resolveTimeout: rexReferenceResolveTimeout,
 		create: func(req server.CreateMissionRequest) (*server.MissionResponse, error) {
 			client, err := serverClient()
 			if err != nil {
@@ -208,13 +218,38 @@ func (n rexNewMission) specFor(choice string) (rex.CreateSpec, error) {
 		if input == "" || !repo.LooksLikeRepoReference(input) {
 			return rex.CreateSpec{}, fmt.Errorf("Not a valid repo reference: %s", input) //nolint:staticcheck // ST1005: user-facing message, shown verbatim
 		}
-		name, err := n.resolveReference(input)
+		name, err := n.resolveWithinTimeout(input)
 		if err != nil {
 			return rex.CreateSpec{}, err
 		}
 		return rex.CreateSpec{Repo: name}, nil
 	}
 	return rex.CreateSpec{}, fmt.Errorf("Unknown New Mission choice: %s", choice) //nolint:staticcheck // ST1005: user-facing message, shown verbatim
+}
+
+// resolveWithinTimeout runs resolveReference but gives up after
+// n.resolveTimeout. ResolveAsRepoReference takes no context, so it runs in a
+// goroutine that is abandoned on timeout. A git clone it started is a separate
+// process and keeps running after this command exits; a try made before that
+// clone finishes can find the repo directory already present but incomplete.
+func (n rexNewMission) resolveWithinTimeout(input string) (string, error) {
+	type result struct {
+		name string
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		name, err := n.resolveReference(input)
+		done <- result{name, err}
+	}()
+	timer := time.NewTimer(n.resolveTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.name, r.err
+	case <-timer.C:
+		return "", fmt.Errorf("Fetching %s took too long; try again.", input) //nolint:staticcheck // ST1005: user-facing message, shown verbatim
+	}
 }
 
 // createMission creates the mission for choice on behalf of the caller in
