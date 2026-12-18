@@ -18,6 +18,20 @@ When you create a mission, AgenC:
 
 Missions are disposable. You can stop them, resume them or archive them. Work persists because each mission is a real Git repository: commit and push as usual.
 
+Stopping a mission ends its wrapper and Claude but keeps its folder, and archiving also hides it from `agenc mission ls`. Attaching to a stopped or archived mission starts it again where it left off:
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> Running : mission new
+    Running --> STOPPED : stop, idle timeout<br/>or Claude exits
+    STOPPED --> Running : attach
+    Running --> ARCHIVED : archive
+    STOPPED --> ARCHIVED : archive
+    ARCHIVED --> STOPPED : unarchive
+    ARCHIVED --> Running : attach
+```
+
 Missions working together
 -------------------------
 
@@ -39,6 +53,22 @@ agenc mission inspect <mission-id>
 ```
 
 `IDLE` means the child's Claude has finished its turn and is waiting for input.
+
+While a mission runs, its status follows what its Claude is doing:
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    IDLE --> BUSY : you send a prompt
+    BUSY --> IDLE : turn ends
+    BUSY --> WAITING : asks permission
+    WAITING --> BUSY : you approve
+    BUSY --> QUOTA : usage limit hit
+    QUOTA --> BUSY : limit resets
+    QUOTA --> IDLE : Claude gives up
+```
+
+`WAITING` means Claude is asking you for something, usually permission to run a tool. `QUOTA` means the turn stopped on your account's usage limit; Claude Code may pick it up again when the limit resets, so AgenC does not treat it as finished. `RUNNING` means the wrapper is alive but did not report what Claude is doing.
 
 **Reading what it did:**
 
