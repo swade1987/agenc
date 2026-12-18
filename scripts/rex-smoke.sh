@@ -687,6 +687,19 @@ check_eq "detachMission exits 0" "$?" "0"
 wait_until 15 not window_in_session "${caller_id}" "${window2}"
 check "detachMission took the mission's window out of the caller" not window_in_session "${caller_id}" "${window2}"
 
+# Attach Mission (#92): agenc rex attach-mission, as the generated Lua runs it,
+# attaches the detached mission into the calling block's session and prints
+# where its tab landed. The window_id must be the mission's own window, now
+# listed in the caller session: the location the Lua queues session.select for.
+attach_out="$(bounded 60 "${agenc_test}" rex attach-mission --block "${caller_shell_block}" --session "${caller_id}" -- "${short2}" 2>"${work_dirpath}/attach_mission.err")"
+check_eq "rex attach-mission exits 0" "$?" "0"
+attach_window="$(printf '%s' "${attach_out}" | jq -r '.window_id // empty' 2>/dev/null)"
+attach_session="$(printf '%s' "${attach_out}" | jq -r '.session_id // empty' 2>/dev/null)"
+check_ne "rex attach-mission printed a window_id" "${attach_window}" ""
+check_eq_nonempty "the attach reported the caller session" "${attach_session}" "${caller_id}"
+check_eq_nonempty "the attach reported the mission's own window" "${attach_window}" "$(block_window "${pane2}")"
+check_eq_nonempty "the attached window is listed in the caller session" "$(rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r --arg w "${attach_window}" '.windows[] | select(.window_id == $w) | .window_id')" "${attach_window}"
+
 # From a block with no mission, a mission key fails and says why.
 rex_do no_mission sideShell "${caller_shell_block}"
 check_eq "sideShell from a plain shell exits 1" "$?" "1"
@@ -716,8 +729,8 @@ echo "--- 7d. Palette fallback layer ---"
 # Run through `rex do`, rex.ui.pick answers "unsupported" because the CLI
 # client cannot show prompts; the palette action then opens `agenc rex palette`
 # in a layer. (Rex for iOS 1.0.2 shows the native picker instead.)
-# 7b's detachMission moved the mission's block to the pool, so the session is
-# wherever the block is now.
+# 7b's detachMission moved the mission's block to the pool and its
+# attach-mission brought it back, so the session is wherever the block is now.
 palette_do() {
     bounded 60 rex --autostart=false do "${agenc_lua_filepath}" --action agenc_palette -s "$(block_session "${pane2}")" -b "${pane2}" \
         >/dev/null 2>"${work_dirpath}/palette_do.err"

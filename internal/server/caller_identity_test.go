@@ -448,8 +448,11 @@ func TestAttachMission_ShowWindowFailureHasNoTerminalLocation(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected the attach to fail")
 	}
-	if strings.Contains(rec.Body.String(), "terminal_") {
-		t.Errorf("a failed attach wrote a location: %q", rec.Body.String())
+	// The error goes to the client through the handler wrapper, so the
+	// handler itself must have written nothing: no location, and no success
+	// body ahead of the error.
+	if rec.Body.Len() != 0 {
+		t.Errorf("a failed attach wrote a body: %q", rec.Body.String())
 	}
 }
 

@@ -215,6 +215,39 @@ func TestAttachMissionItems_QueryUsesFullTextSearch(t *testing.T) {
 	}
 }
 
+// TestAttachMissionItems_QueryHitsAreMostRecentFirst pins the order of
+// several full-text hits: most recent activity first, as mission search-fzf
+// sorts them, not the order the search ranked them in.
+func TestAttachMissionItems_QueryHitsAreMostRecentFirst(t *testing.T) {
+	rexTestDirpath(t, "")
+	now := time.Now().UTC().Truncate(time.Second)
+	old := testMission(1, "old", "", now.Add(-48*time.Hour))
+	mid := testMission(2, "mid", "", now.Add(-24*time.Hour))
+	recent := testMission(3, "recent", "", now.Add(-2*time.Hour))
+	h := newAttachHarness(t, old, mid, recent)
+	prompted := now.Add(-time.Minute).Format(time.RFC3339)
+	// Ranked old, recent, mid; old was prompted a minute ago, so it is the
+	// most recent of all by activity.
+	h.client.results = []server.SearchMissionsResponse{
+		{MissionID: mid.ID, ShortID: mid.ShortID, CreatedAt: mid.CreatedAt.Format(time.RFC3339)},
+		{MissionID: old.ID, ShortID: old.ShortID, CreatedAt: old.CreatedAt.Format(time.RFC3339), LastUserPromptAt: &prompted},
+		{MissionID: recent.ID, ShortID: recent.ShortID, CreatedAt: recent.CreatedAt.Format(time.RFC3339)},
+	}
+
+	out, err := h.a.renderItems("zzz-transcript-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := decodeAttachItems(t, out)
+	var ids []string
+	for _, it := range got.Items {
+		ids = append(ids, it.ID)
+	}
+	if want := []string{old.ID, recent.ID, mid.ID}; !slices.Equal(ids, want) {
+		t.Errorf("item order = %v, want %v (most recent activity first)", ids, want)
+	}
+}
+
 func TestAttachMissionItems_QueryWithNoHitsIsEmpty(t *testing.T) {
 	rexTestDirpath(t, "")
 	h := newAttachHarness(t, testMission(1, "alpha", "github.com/a/x", time.Now()))
