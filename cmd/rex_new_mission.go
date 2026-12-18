@@ -160,8 +160,10 @@ func (n rexNewMission) isNative() (bool, error) {
 	return plan.Kind == rex.PlanLayer && plan.Kind == def.Kind && strings.Join(plan.Argv, " ") == strings.Join(def.Argv, " "), nil
 }
 
-// renderItems builds the items JSON. Titles are plain text, and encoding/json
-// escapes anything else, so the output holds no raw escape byte.
+// renderItems builds the items JSON. Repo titles match the fzf New Mission
+// list's text but come from formatRepoDisplay, never a ...ForPicker helper, so
+// they are plain text; encoding/json escapes anything else, so the output holds
+// no raw escape byte.
 func (n rexNewMission) renderItems() ([]byte, error) {
 	native, err := n.isNative()
 	if err != nil {
@@ -173,8 +175,12 @@ func (n rexNewMission) renderItems() ([]byte, error) {
 			rexPaletteItem{ID: newMissionChoiceAdjutant, Title: "Adjutant"},
 			rexPaletteItem{ID: newMissionChoiceGitHub, Title: "Github Repo", Subtitle: "Type a repo reference"},
 		)
+		// A config that does not read leaves titles as plain repo names;
+		// isNative above has already surfaced a broken config.
+		cfg, _, _ := config.ReadAgencConfig(n.agencDirpath)
 		for _, name := range n.listRepos() {
-			result.Items = append(result.Items, rexPaletteItem{ID: newMissionChoiceRepoPrefix + name, Title: name})
+			title := withDefaultRepoIcon(formatRepoDisplay(name, false, cfg), name, cfg)
+			result.Items = append(result.Items, rexPaletteItem{ID: newMissionChoiceRepoPrefix + name, Title: title})
 		}
 		result.Items = append(result.Items, rexPaletteItem{ID: newMissionChoiceBlank, Title: "Blank Mission"})
 	}

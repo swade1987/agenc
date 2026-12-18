@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,9 @@ func newNewMissionHarness(t *testing.T) *newMissionHarness {
 	t.Helper()
 	h := &newMissionHarness{}
 	h.n = rexNewMission{
-		agencDirpath: "",
+		// rexTestDirpath, when a test calls it first, points this at its
+		// temporary config.
+		agencDirpath: os.Getenv("AGENC_DIRPATH"),
 		listRepos:    func() []string { return []string{"github.com/a/x", "github.com/b/y"} },
 		resolveReference: func(input string) (string, error) {
 			return "github.com/resolved/" + input, nil
@@ -70,8 +73,37 @@ func TestNewMissionItems_Order(t *testing.T) {
 	if got.Items[1].Title != "Github Repo" || got.Items[1].Subtitle != "Type a repo reference" {
 		t.Errorf("github item = %+v", got.Items[1])
 	}
-	if got.Items[2].Title != "github.com/a/x" {
-		t.Errorf("repo title = %q", got.Items[2].Title)
+	if got.Items[2].Title != "📦  a/x" {
+		t.Errorf("repo title = %q, want the plain display name with the default icon", got.Items[2].Title)
+	}
+}
+
+// Repo item titles follow the fzf New Mission list: the configured emoji and
+// title, else the default icon and the name without github.com/.
+func TestNewMissionItems_RepoTitlesUseConfiguredDisplay(t *testing.T) {
+	rexTestDirpath(t, `repoConfig:
+  github.com/b/y:
+    emoji: "🔥"
+    title: "Why"
+`)
+	h := newNewMissionHarness(t)
+	out, err := h.n.renderItems()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got decodedNewMissionItems
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	titles := map[string]string{}
+	for _, it := range got.Items {
+		titles[it.ID] = it.Title
+	}
+	if titles["repo:github.com/a/x"] != "📦  a/x" {
+		t.Errorf("unconfigured repo title = %q", titles["repo:github.com/a/x"])
+	}
+	if titles["repo:github.com/b/y"] != "🔥  Why" {
+		t.Errorf("configured repo title = %q", titles["repo:github.com/b/y"])
 	}
 }
 
