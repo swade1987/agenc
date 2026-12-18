@@ -347,10 +347,9 @@ func TestGeneratedLuaHasNoRuntimeInterpolation(t *testing.T) {
 	// ctx. appears only inside the argv helper's caller table constructor,
 	// and in switch_to's nil test of ctx.client_id, which reads a value but
 	// never places it in an argument or in code.
-	allowedCtxLines := map[string]bool{
-		`local caller = {{"--block", ctx.block_id}, {"--session", ctx.session_id}}`: true,
-		`if ctx.client_id == nil then`: true,
-	}
+	allowedCtxLines := map[string]bool{}
+	allowedCtxLines[`local caller = {{"--block", ctx.block_id}, {"--session", ctx.session_id}}`] = true
+	allowedCtxLines[`if ctx.client_id == nil then`] = true
 	ctxLines := 0
 	for _, line := range strings.Split(code, "\n") {
 		if !strings.Contains(line, "ctx.") {
