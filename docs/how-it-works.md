@@ -1,7 +1,7 @@
 How AgenC works
 ===============
 
-![](../readme-images/architecture.png)
+![](images/architecture.png)
 
 AgenC is a few cooperating parts: missions, a wrapper for each mission, a background server and a shared repo library. This page describes what each does for you. The [system architecture](system-architecture.md) describes the code.
 
