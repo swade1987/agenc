@@ -711,6 +711,9 @@ done
 run_test "config set claudeBinary to a missing path" \
     0 \
     "${agenc_test}" config set claudeBinary /nonexistent
+run_test_output_contains "config get claudeBinary round-trips" \
+    "^/nonexistent$" \
+    "${agenc_test}" config get claudeBinary
 run_test_exit_output_contains "doctor exits 1 and names a missing claudeBinary" \
     1 \
     'claudeBinary in config.yml is "/nonexistent"' \

@@ -134,7 +134,7 @@ Finding claude
 
 Everything in AgenC that runs `claude` (starting a mission, titling sessions, `agenc token setup`) finds it the same way, trying in order:
 
-1. the `AGENC_CLAUDE_BIN` environment variable. For missions and session titles this is the server's own value: the server passes it to every mission it starts, and clears it in a mission's window when the server has none, so setting it in one terminal does nothing until the server is restarted (`agenc server stop`) from that terminal. `agenc token setup` reads it from the shell you run it in;
+1. the `AGENC_CLAUDE_BIN` environment variable. For missions and session titles this is the server's own value: the server passes it to every mission it starts, and clears it (sets it empty) in a mission's window when the server has none, so setting it in one terminal does nothing until the server is restarted (`agenc server restart`) from that terminal. `agenc token setup` reads it from the shell you run it in;
 2. the `claudeBinary` key in `config.yml`;
 3. `claude` on the server's `PATH` (see "Shell PATH" above);
 4. the usual install locations: `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude`.
@@ -149,7 +149,7 @@ agenc config get claudeBinary
 agenc config unset claudeBinary
 ```
 
-When nothing is found, the error lists the `PATH` searched and every location tried, and names the two fixes: set `claudeBinary`, or restart the server (`agenc server stop`) from a shell whose `PATH` finds claude. The server's start-up log line beginning `Shell PATH:` also says where claude resolved and from which source, and `agenc doctor` reports the same, along with the server's `PATH` and what claude reports as its version.
+When nothing is found, the error lists the `PATH` searched and every location tried, and names the two fixes: set `claudeBinary`, or put claude on your shell's `PATH` and run `agenc server restart` from that shell. Unless `shellPathMode` is `off`, the server adopts the `PATH` your shell's startup files set up (see "Shell PATH" above), so that is the `PATH` that counts. The server's start-up log line beginning `Shell PATH:` also says where claude resolved and from which source, and `agenc doctor` reports the same, along with the server's `PATH` and what claude reports as its version.
 
 repoConfig
 ----------

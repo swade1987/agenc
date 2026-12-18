@@ -45,8 +45,22 @@ func TestBuildWrapperResumeCmd_CarriesServerClaudeBin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.HasPrefix(cmd, "unset AGENC_CLAUDE_BIN; ") {
-				t.Errorf("command %q does not start by unsetting AGENC_CLAUDE_BIN", cmd)
+			// Cleared by an empty export rather than unset, which fish lacks;
+			// claudebin and the protected-variable re-application both treat
+			// an empty value as unset.
+			const clear = "export AGENC_CLAUDE_BIN=; "
+			if !strings.HasPrefix(cmd, clear) {
+				t.Errorf("command %q does not start by clearing AGENC_CLAUDE_BIN with %q", cmd, clear)
+			}
+			// An inherited value must read back empty in the shell.
+			sh := exec.Command("/bin/sh", "-c", strings.TrimSuffix(clear, " ")+` printf %s "$AGENC_CLAUDE_BIN"`)
+			sh.Env = append(os.Environ(), "AGENC_CLAUDE_BIN=/inherited/claude")
+			out, err := sh.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out) != 0 {
+				t.Errorf("shell read back %q after clearing, want empty", out)
 			}
 		})
 	}

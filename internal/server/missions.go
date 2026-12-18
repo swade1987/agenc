@@ -1908,8 +1908,8 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattend
 	// exec makes the wrapper the pane's own process. Without it, /bin/sh does
 	// not exec the last command after an "export ...;" prefix, so the pane's
 	// PID is the shell's and pane reconciliation can never match it to the
-	// wrapper. The AGENC_CLAUDE_BIN export or unset (claudeBinEnvPrefix) means
-	// there is always such a prefix now.
+	// wrapper. The AGENC_CLAUDE_BIN export (claudeBinEnvPrefix), empty when
+	// the server has none, means there is always such a prefix now.
 	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(), s.tmuxEnvPrefix(), agencBinpath, missionID)
 	if unattended {
 		resumeCmd += " --" + UnattendedFlagName
@@ -1948,12 +1948,15 @@ func (s *Server) preflightClaude() error {
 // daemon, so without this the wrapper could resolve a different claude than
 // the server's own checks did: one the daemon never saw, or none at all when
 // the daemon has one. When the server has no value, an inherited one is
-// cleared for the same reason.
+// cleared for the same reason, by exporting it empty rather than with unset,
+// which fish lacks. Empty is as good as unset: claudebin.Resolve ignores an
+// empty value, and the wrapper's re-application of protected variables into
+// Claude's environment carries it through empty, where it is ignored again.
 func claudeBinEnvPrefix() string {
 	if v := os.Getenv(claudebin.EnvVar); v != "" {
 		return "export " + claudebin.EnvVar + "=" + shellSingleQuote(v) + "; "
 	}
-	return "unset " + claudebin.EnvVar + "; "
+	return "export " + claudebin.EnvVar + "=; "
 }
 
 // shellSingleQuote single-quotes s for a POSIX shell.

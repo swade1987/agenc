@@ -261,10 +261,15 @@ func TestResolveNotFoundErrorNamesEverythingTried(t *testing.T) {
 		t.Fatal("Resolve succeeded, want an error")
 	}
 	msg := err.Error()
-	wants := append([]string{searched, "claudeBinary", "agenc server stop"}, fallbackLocations(home)...)
+	wants := append([]string{searched, "claudeBinary", "agenc server restart", "shellPathMode", "shell's startup files"}, fallbackLocations(home)...)
 	for _, w := range wants {
 		if !strings.Contains(msg, w) {
 			t.Errorf("error does not contain %q:\n%s", w, msg)
+		}
+	}
+	for _, unwanted := range []string{"agenc server stop", "then any agenc command"} {
+		if strings.Contains(msg, unwanted) {
+			t.Errorf("error still contains %q:\n%s", unwanted, msg)
 		}
 	}
 }

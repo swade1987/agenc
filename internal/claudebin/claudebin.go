@@ -150,6 +150,6 @@ func notFoundError(tried []string, homeErr error) error {
 	}
 	b.WriteString("To fix it, either:\n")
 	b.WriteString("  - set claudeBinary to claude's absolute path: agenc config set claudeBinary <path> (find it with 'command -v claude' in your terminal); or\n")
-	b.WriteString("  - restart the AgenC server from a shell whose PATH finds claude: run 'agenc server stop', then any agenc command from that shell")
+	b.WriteString("  - put claude's directory on your shell's PATH, then run 'agenc server restart' from that shell. Unless shellPathMode is off, the server adopts the PATH your shell's startup files set up, so that PATH is the one that counts")
 	return errors.New(b.String())
 }
