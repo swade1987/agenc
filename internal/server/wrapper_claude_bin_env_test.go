@@ -21,7 +21,7 @@ func TestBuildWrapperResumeCmd_CarriesServerClaudeBin(t *testing.T) {
 		t.Run("set "+dirpath, func(t *testing.T) {
 			t.Setenv("AGENC_CLAUDE_BIN", tricky)
 			s := &Server{agencDirpath: dirpath}
-			cmd, err := s.buildWrapperResumeCmd("mission-id-123", "")
+			cmd, err := s.buildWrapperResumeCmd("mission-id-123", "", false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +41,7 @@ func TestBuildWrapperResumeCmd_CarriesServerClaudeBin(t *testing.T) {
 		t.Run("unset "+dirpath, func(t *testing.T) {
 			t.Setenv("AGENC_CLAUDE_BIN", "")
 			s := &Server{agencDirpath: dirpath}
-			cmd, err := s.buildWrapperResumeCmd("mission-id-123", "")
+			cmd, err := s.buildWrapperResumeCmd("mission-id-123", "", false)
 			if err != nil {
 				t.Fatal(err)
 			}

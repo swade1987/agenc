@@ -527,6 +527,37 @@ func buildCreateMissionParams(req CreateMissionRequest) *database.CreateMissionP
 	return createParams
 }
 
+// checkCreateMissionPreconditions refuses a create that cannot succeed. It
+// runs before any state mutation, so a refused create leaves nothing behind.
+func (s *Server) checkCreateMissionPreconditions(req CreateMissionRequest) error {
+	// Enforce the attached-mission cap. A create "will attach" when it is not
+	// headless AND resolveLinkSessions returns a non-pool target set. Headless
+	// creates and pool-only creates (cron, child-mission-of-pool-only-parent,
+	// or user with no TmuxSession) bypass naturally with willAttach=false.
+	willAttach := !req.Headless && len(s.resolveLinkSessions(req)) > 0
+	if err := checkAttachedMissionLimit(s.getConfig(), s.countAttachedToNonPool(), willAttach); err != nil {
+		return err
+	}
+
+	if err := validateCreateMissionClaudeInputs(req); err != nil {
+		return err
+	}
+
+	// A mission needs a tmux pane to live in, and AgenC does not create the
+	// tmux server itself.
+	if err := s.requireTmuxServerForMissionCreate(req); err != nil {
+		return err
+	}
+
+	// A mission whose wrapper cannot find claude is only a window that fails,
+	// and the create handler would hide that behind a 201, because it logs a
+	// failed spawn rather than returning it.
+	if err := s.preflightClaude(); err != nil {
+		return newHTTPErrorf(http.StatusInternalServerError, "cannot start a mission: %s", err.Error())
+	}
+	return nil
+}
+
 // handleCreateMission handles POST /missions.
 // Creates a mission record, sets up the mission directory, and spawns the
 // wrapper process in the caller's tmux session (or headless).
@@ -538,24 +569,9 @@ func (s *Server) handleCreateMission(w http.ResponseWriter, r *http.Request) err
 
 	s.resolveCreateCallerSession(&req)
 
-	// Preflight: enforce the attached-mission cap before any state mutation.
-	// A create "will attach" when it is not headless AND resolveLinkSessions
-	// returns a non-pool target set. Headless creates and pool-only creates
-	// (cron, child-mission-of-pool-only-parent, or user with no TmuxSession)
-	// bypass naturally with willAttach=false.
-	willAttach := !req.Headless && len(s.resolveLinkSessions(req)) > 0
-	if err := checkAttachedMissionLimit(s.getConfig(), s.countAttachedToNonPool(), willAttach); err != nil {
-		return err
-	}
-
-	if err := validateCreateMissionClaudeInputs(req); err != nil {
-		return err
-	}
-
-	// Also before any state mutation, and before the clone-from branch below,
-	// so both paths are covered: a mission needs a tmux pane to live in, and
-	// AgenC does not create the tmux server itself.
-	if err := s.requireTmuxServerForMissionCreate(req); err != nil {
+	// Before any state mutation, and before the clone-from branch below, so
+	// both paths are covered.
+	if err := s.checkCreateMissionPreconditions(req); err != nil {
 		return err
 	}
 
@@ -943,7 +959,8 @@ func (s *Server) spawnWrapper(missionRecord *database.Mission, req CreateMission
 	// Build the wrapper command for the pool window.
 	// --run-wrapper tells the resume command to run the wrapper directly
 	// in the current process rather than going through the attach flow.
-	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, req.Prompt)
+	unattended := req.Headless || req.Source == cronMissionSource
+	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, req.Prompt, unattended)
 	if err != nil {
 		return false, err
 	}
@@ -1628,8 +1645,9 @@ func (s *Server) ensureWrapperInPool(missionRecord *database.Mission) error {
 		return nil
 	}
 
-	// Wrapper not running — spawn it in the pool
-	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, "")
+	// Wrapper not running — spawn it in the pool. Someone is attaching, so
+	// the window is attended.
+	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, "", false)
 	if err != nil {
 		return err
 	}
@@ -1819,7 +1837,10 @@ func (s *Server) handleRecordPrompt(w http.ResponseWriter, r *http.Request) erro
 // backend hands back a different pane ID, it is persisted so the mission stays
 // joined to its window.
 func (s *Server) reloadMissionInPlace(missionRecord *database.Mission, paneID string, prompt string) error {
-	resumeCommand, err := s.buildWrapperResumeCmd(missionRecord.ID, prompt)
+	// Whether the mission was started headless is not stored, so a reload
+	// cannot pass it on; the wrapper still treats a cron mission as
+	// unattended from its Source.
+	resumeCommand, err := s.buildWrapperResumeCmd(missionRecord.ID, prompt, false)
 	if err != nil {
 		return err
 	}
@@ -1867,11 +1888,14 @@ func (s *Server) tmuxEnvPrefix() string {
 // This is the single source of truth for the resume command format, used by
 // spawnWrapper, ensureWrapperInPool, and reloadMissionInPlace.
 //
-// It first waits for shell PATH resolution: the terminal client that runs the
-// command passes the server's PATH to the mission, so a mission started in the
-// first seconds after a server start must not get the inherited PATH.
-func (s *Server) buildWrapperResumeCmd(missionID string, prompt string) (string, error) {
-	s.waitForShellPATH()
+// It first checks that claude resolves (preflightClaude), so no caller can
+// create or respawn a window whose wrapper is bound to fail. unattended adds
+// --unattended, which tells the wrapper nobody is watching: on a startup
+// failure it logs and exits instead of waiting for Enter.
+func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattended bool) (string, error) {
+	if err := s.preflightClaude(); err != nil {
+		return "", err
+	}
 	agencBinpath, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve agenc binary path: %w", err)
@@ -1882,10 +1906,31 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string) (string,
 	// wrapper. The AGENC_CLAUDE_BIN export or unset (claudeBinEnvPrefix) means
 	// there is always such a prefix now.
 	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(), s.tmuxEnvPrefix(), agencBinpath, missionID)
+	if unattended {
+		resumeCmd += " --unattended"
+	}
 	if prompt != "" {
 		resumeCmd += " --prompt " + shellSingleQuote(prompt)
 	}
 	return resumeCmd, nil
+}
+
+// resolveClaudeBinary is claudebin.Resolve, a variable so this package's
+// tests do not depend on whether claude is installed where they run.
+var resolveClaudeBinary = claudebin.Resolve
+
+// preflightClaude checks that the claude binary resolves the way the wrapper
+// will resolve it: from the server's config claudeBinary and the server's
+// environment, which the wrapper inherits (its PATH from the terminal backend,
+// AGENC_CLAUDE_BIN through claudeBinEnvPrefix). It first waits for shell PATH
+// resolution, because that rewrites the server's PATH and a mission started in
+// the first seconds after a server start must not be judged, or run, with the
+// inherited one. The error is the resolver's, which names what was searched
+// and how to fix it.
+func (s *Server) preflightClaude() error {
+	s.waitForShellPATH()
+	_, err := resolveClaudeBinary(s.getConfig().ClaudeBinary)
+	return err
 }
 
 // claudeBinEnvPrefix makes the server's AGENC_CLAUDE_BIN the wrapper's, on
