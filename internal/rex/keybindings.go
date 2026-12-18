@@ -3,6 +3,8 @@ package rex
 import (
 	"fmt"
 	"regexp"
+	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -146,6 +148,25 @@ type LuaParams struct {
 	// the user's EDITOR.
 	Editor   string
 	Bindings []LuaBinding
+	// CreateCommands names the palette commands whose Rex plan creates a
+	// mission (see CreateCommandNames). Only a timeout of one of these, or of
+	// create-mission, tells the person the mission is still starting.
+	CreateCommands []string
+}
+
+// CreateCommandNames returns, sorted, the names of the resolved palette
+// commands whose Rex plan creates a mission. "Open <repo>" entries come from
+// the repo library rather than the config, so agenc.lua recognises them by
+// their name prefix instead.
+func CreateCommandNames(resolved []config.ResolvedPaletteCommand) []string {
+	var names []string
+	for _, cmd := range resolved {
+		if PlanFor(cmd).Kind == PlanCreateMission {
+			names = append(names, cmd.Name)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // agencLuaPrelude is the fixed body of agenc.lua after the constants. It holds
@@ -175,22 +196,36 @@ local function trimmed(s)
   return (string.gsub(tostring(s or ""), "^%s*(.-)%s*$", "%1"))
 end
 
--- create_timeout is how long a command that creates a mission may run, in
--- seconds. run, dispatch and create-mission all use it, so they cannot drift.
+-- create_timeout is how long dispatch and create-mission may run, in seconds.
+-- A palette command may create a mission, so dispatch gets as long as a create;
+-- both use this one value, so they cannot drift.
 local create_timeout = 25
+
+-- creates_mission reports whether the palette command named command creates a
+-- mission: one inject listed in create_commands, or an Open <repo> entry.
+local function creates_mission(command)
+  if create_commands[command] == true then
+    return true
+  end
+  return string.sub(command, 1, #open_repo_prefix) == open_repo_prefix
+end
 
 -- run executes argv and raises its trimmed stderr when it fails, so Rex shows
 -- the reason to whoever pressed the key.
-local function run(a, timeout)
+local function run(a, timeout, creates)
   local r, err = rex.exec(a, {env = env, timeout = timeout})
   if r == nil then
     error(trimmed(err), 0)
   end
-  -- Only the commands that create a mission run for create_timeout seconds. When Rex
-  -- stops one at that limit (its result says timed_out), the server is still
-  -- starting the mission, so say where it will appear rather than "failed".
-  if r.timed_out and timeout == create_timeout then
-    error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)
+  -- When Rex stops a command at its limit, its result says timed_out. If the
+  -- command creates a mission (creates is true), the server is still starting
+  -- it, so say where it will appear rather than "failed". Any other command
+  -- started no mission, so say only that AgenC was too slow.
+  if r.timed_out then
+    if creates then
+      error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)
+    end
+    error("AgenC took too long to answer.", 0)
   end
   if not r.ok then
     local msg = trimmed(r.stderr)
@@ -229,7 +264,7 @@ local function switch_to(ctx, stdout)
 end
 
 local function dispatch(ctx, command)
-  local r = run(argv(ctx, "dispatch", {command}), create_timeout)
+  local r = run(argv(ctx, "dispatch", {command}), create_timeout, creates_mission(command))
   switch_to(ctx, r.stdout)
 end
 
@@ -287,7 +322,7 @@ local function new_mission(ctx)
     end
     choice = table.concat({"github:", ref})
   end
-  local r = run(argv(ctx, "create-mission", {choice}), create_timeout)
+  local r = run(argv(ctx, "create-mission", {choice}), create_timeout, true)
   switch_to(ctx, r.stdout)
 end
 
@@ -380,6 +415,17 @@ func GenerateAgencLua(p LuaParams) string {
 		fmt.Fprintf(&sb, ", EDITOR = %s", luaString(p.Editor))
 	}
 	sb.WriteString("}\n")
+	names := slices.Clone(p.CreateCommands)
+	sort.Strings(names)
+	sb.WriteString("local create_commands = {")
+	for i, name := range names {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		fmt.Fprintf(&sb, "[%s] = true", luaString(name))
+	}
+	sb.WriteString("}\n")
+	fmt.Fprintf(&sb, "local open_repo_prefix = %s\n", luaString(openRepoPrefix))
 	sb.WriteString(agencLuaPrelude)
 	sb.WriteString("\n")
 	for _, b := range p.Bindings {

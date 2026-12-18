@@ -59,6 +59,8 @@ case "$*" in
   *new-mission-items*) echo '{"title":"New Mission","native":true,"items":[{"id":"github","title":"GitHub"}]}' ;;
   *"rex dispatch"*"-- newMission") ;;
   *"rex dispatch"*"-- slowCreate") sleep 40 ;;
+  *"rex dispatch"*"-- slowOther") sleep 40 ;;
+  *"rex dispatch"*"-- open-repo-slow") sleep 40 ;;
   *"rex dispatch"*) echo '{"session_id":"s","window_id":"w"}' ;;
   *create-mission*) echo '{"session_id":"s2","window_id":"w2"}' ;;
 esac
@@ -86,7 +88,7 @@ func runAgencLuaActionInput(t *testing.T, ctx, args, pickReturns, inputReturns s
 	if err := os.WriteFile(stub, []byte(stubAgencScript), 0755); err != nil {
 		t.Fatal(err)
 	}
-	lua := GenerateAgencLua(LuaParams{AgencPath: stub, PATH: "/usr/bin:/bin"})
+	lua := GenerateAgencLua(LuaParams{AgencPath: stub, PATH: "/usr/bin:/bin", CreateCommands: []string{"quickClaude", "slowCreate"}})
 	script := `local real = rex
 local actions = {}
 local queued = {}
@@ -202,6 +204,28 @@ func TestAgencLuaCreateTimeoutSaysMissionIsStarting(t *testing.T) {
 	want := "The mission is still starting; it will appear in the pool. Switch to it with Attach Mission."
 	if raised != want {
 		t.Errorf("raised %q, want %q", raised, want)
+	}
+	if len(queued) != 0 {
+		t.Errorf("queued = %v after a timeout, want none", queued)
+	}
+}
+
+// TestAgencLuaOpenRepoTimeoutSaysMissionIsStarting: an Open <repo> entry is
+// a create by its name prefix, though inject never lists it. Takes 25 seconds.
+func TestAgencLuaOpenRepoTimeoutSaysMissionIsStarting(t *testing.T) {
+	_, _, raised := runAgencLuaAction(t, `{client_id = "c"}`, `{command = "open-repo-slow"}`, "nil")
+	want := "The mission is still starting; it will appear in the pool. Switch to it with Attach Mission."
+	if raised != want {
+		t.Errorf("raised %q, want %q", raised, want)
+	}
+}
+
+// TestAgencLuaOtherTimeoutIsGeneric: a palette command that creates no
+// mission and times out must not claim a mission is starting. Takes 25 seconds.
+func TestAgencLuaOtherTimeoutIsGeneric(t *testing.T) {
+	queued, _, raised := runAgencLuaAction(t, `{client_id = "c"}`, `{command = "slowOther"}`, "nil")
+	if raised != "AgenC took too long to answer." {
+		t.Errorf("raised %q, want the generic timeout message", raised)
 	}
 	if len(queued) != 0 {
 		t.Errorf("queued = %v after a timeout, want none", queued)

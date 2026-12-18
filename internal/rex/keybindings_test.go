@@ -256,9 +256,10 @@ func todaysDefaultParams(t *testing.T) LuaParams {
 		t.Fatalf("today's defaults gave %d bindings, want 7: %v", len(bindings), bindings)
 	}
 	return LuaParams{
-		AgencPath: "/opt/homebrew/bin/agenc",
-		PATH:      "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-		Bindings:  bindings,
+		AgencPath:      "/opt/homebrew/bin/agenc",
+		PATH:           "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		Bindings:       bindings,
+		CreateCommands: CreateCommandNames(cfg.GetResolvedPaletteCommands()),
 	}
 }
 
@@ -531,7 +532,7 @@ func TestGeneratedLuaSwitchesToNewMissionTab(t *testing.T) {
 		`local function switch_to(ctx, stdout)`,
 		`if ctx.client_id == nil then`,
 		`pcall(rex.client.queue, "session.select", {session_id = data.session_id, window_id = data.window_id})`,
-		`local r = run(argv(ctx, "dispatch", {command}), create_timeout)`,
+		`local r = run(argv(ctx, "dispatch", {command}), create_timeout, creates_mission(command))`,
 		`switch_to(ctx, r.stdout)`,
 	} {
 		if !strings.Contains(code, want) {
@@ -560,7 +561,7 @@ func TestGeneratedLuaNewMissionFlow(t *testing.T) {
 		`if choice == "github" then`,
 		`rex.ui.input{title = "Github Repo", placeholder = "owner/repo, or a GitHub URL"}`,
 		`table.concat({"github:", ref})`,
-		`local r = run(argv(ctx, "create-mission", {choice}), create_timeout)`,
+		`local r = run(argv(ctx, "create-mission", {choice}), create_timeout, true)`,
 		`if type(data) ~= "table" then`,
 		`"AgenC returned an unreadable New Mission list"`,
 		`if trimmed(ref) == "" then`,
@@ -593,19 +594,50 @@ func TestGeneratedLuaRoutesNewMissionNatively(t *testing.T) {
 	}
 }
 
-// TestGeneratedLuaTimeoutSaysMissionIsStarting: a 25-second create that rex.exec
+// TestGeneratedLuaTimeoutSaysMissionIsStarting: a create that rex.exec
 // reports as timed out (its result carries timed_out = true, probed with
 // rex do on 2026-12-17) raises the message that tells the person where the
-// mission will appear.
+// mission will appear. Any other command that times out raises a generic
+// message, because no mission is starting. dispatch asks creates_mission;
+// create-mission always creates.
 func TestGeneratedLuaTimeoutSaysMissionIsStarting(t *testing.T) {
 	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
 	for _, want := range []string{
-		`if r.timed_out and timeout == create_timeout then`,
-		`error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)`,
+		`local function run(a, timeout, creates)`,
+		"if r.timed_out then\n    if creates then\n      error(\"The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.\", 0)\n    end\n    error(\"AgenC took too long to answer.\", 0)\n  end",
+		`local r = run(argv(ctx, "dispatch", {command}), create_timeout, creates_mission(command))`,
+		`local r = run(argv(ctx, "create-mission", {choice}), create_timeout, true)`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("generated Lua lacks %q", want)
 		}
+	}
+	if strings.Contains(code, "timeout == create_timeout") {
+		t.Error("the starting message is still keyed on the timeout value, which non-create dispatches share")
+	}
+}
+
+// TestGeneratedLuaListsCreateCommands: the commands that create a mission are
+// written as one constant table, every name through luaString, and Open <repo>
+// entries are recognised by their fixed name prefix.
+func TestGeneratedLuaListsCreateCommands(t *testing.T) {
+	p := todaysDefaultParams(t)
+	p.CreateCommands = []string{"talkToAgenc", "quickClaude", "we\"ird"}
+	code := stripLuaComments(GenerateAgencLua(p))
+	for _, want := range []string{
+		`local create_commands = {["quickClaude"] = true, ["talkToAgenc"] = true, ["we\"ird"] = true}`,
+		`local open_repo_prefix = "open-repo-"`,
+		`local function creates_mission(command)`,
+		`if create_commands[command] == true then`,
+		`return string.sub(command, 1, #open_repo_prefix) == open_repo_prefix`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
+	}
+	p.CreateCommands = nil
+	if !strings.Contains(GenerateAgencLua(p), "local create_commands = {}\n") {
+		t.Error("no create commands should give an empty table")
 	}
 }
 
