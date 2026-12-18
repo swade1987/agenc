@@ -4,11 +4,40 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 
 	"github.com/google/uuid"
+	"github.com/mieubrisse/stacktrace"
 
 	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/mission"
+	"github.com/odyssey/agenc/internal/repo"
 )
+
+// validateCronRepo rejects a cron repo value that `agenc mission new` would
+// refuse, so the failure surfaces when the cron is saved rather than on every
+// run. An empty repo is valid (it means a blank mission). The value is only
+// checked, never rewritten. The clone protocol does not affect validity, so
+// preferSSH is arbitrary; the default owner is resolved as `mission new` does,
+// and only when the value is a bare name that needs it.
+func validateCronRepo(ref string) error {
+	if ref == "" {
+		return nil
+	}
+	// The cron's command line appends the repo as a positional argument, so a
+	// leading dash would be read as a flag. Name that problem specifically.
+	if strings.HasPrefix(ref, "-") {
+		return stacktrace.NewError("invalid repo '%s': a repo cannot start with '-'", ref)
+	}
+	defaultOwner := ""
+	if !strings.Contains(ref, "/") {
+		defaultOwner = repo.GetDefaultGitHubUser()
+	}
+	if _, _, err := mission.ParseRepoReference(ref, false, defaultOwner); err != nil {
+		return err
+	}
+	return nil
+}
 
 // CronInfo represents a cron job in API responses.
 type CronInfo struct {
@@ -87,6 +116,9 @@ func (s *Server) handleCreateCron(w http.ResponseWriter, r *http.Request) error 
 	if req.Prompt == "" {
 		return newHTTPError(http.StatusBadRequest, "prompt cannot be empty")
 	}
+	if err := validateCronRepo(req.Repo); err != nil {
+		return newHTTPErrorf(http.StatusBadRequest, "%s", err.Error())
+	}
 
 	// Wait for shell PATH before taking the config lock, never while holding
 	// it: the lock is shared across processes and has no timeout.
@@ -137,6 +169,12 @@ func (s *Server) handleUpdateCron(w http.ResponseWriter, r *http.Request) error 
 	var req UpdateCronRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		return newHTTPError(http.StatusBadRequest, "invalid request body")
+	}
+
+	if req.Repo != nil {
+		if err := validateCronRepo(*req.Repo); err != nil {
+			return newHTTPErrorf(http.StatusBadRequest, "%s", err.Error())
+		}
 	}
 
 	// Wait for shell PATH before taking the config lock, never while holding
