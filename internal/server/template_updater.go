@@ -112,7 +112,10 @@ func (s *Server) runRepoUpdateCycle(ctx context.Context) {
 // Unlike mission.EnsureRepoClone, git's output is captured and logged when the
 // clone fails, never printed.
 func (s *Server) ensureRepoCloned(ctx context.Context, repoName string, cloneURL string) error {
-	cloneDirpath := config.GetRepoDirpath(s.agencDirpath, repoName)
+	cloneDirpath, err := mission.LibraryRepoDirpath(s.agencDirpath, repoName)
+	if err != nil {
+		return err
+	}
 
 	// Checked here, not only inside CloneIntoPlace, so the first-clone hook
 	// below is queued only for a new clone.

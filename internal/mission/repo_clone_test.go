@@ -342,3 +342,54 @@ func TestDetectPreferredProtocol_SkipsInProgressClones(t *testing.T) {
 		t.Error("an in-progress HTTPS clone outvoted the only real (SSH) repo")
 	}
 }
+
+// TestCloneIntoPlace_EndsOptionsBeforeURL pins that git clone receives "--"
+// before the clone URL, so a URL beginning with "-" (for example
+// "--upload-pack=<cmd>") is taken as a repository, never as a git option.
+func TestCloneIntoPlace_EndsOptionsBeforeURL(t *testing.T) {
+	argvFilepath := filepath.Join(t.TempDir(), "argv")
+	t.Setenv("FAKE_GIT_ARGV", argvFilepath)
+	// Records each argument on its own line, then fails so nothing is renamed.
+	installFakeGit(t, `for a in "$@"; do printf '%s\n' "$a"; done > "$FAKE_GIT_ARGV"; exit 1`)
+
+	finalDirpath := filepath.Join(t.TempDir(), "github.com", "owner", "repo")
+	cloneURL := "--upload-pack=touch /tmp/pwned"
+	var buf strings.Builder
+	if err := CloneIntoPlace(context.Background(), finalDirpath, cloneURL, time.Minute, &buf); err == nil {
+		t.Fatal("CloneIntoPlace succeeded against a fake git that fails")
+	}
+
+	raw, err := os.ReadFile(argvFilepath)
+	if err != nil {
+		t.Fatalf("fake git did not record its argv: %v", err)
+	}
+	argv := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(argv) != 4 || argv[0] != "clone" || argv[1] != "--" || argv[2] != cloneURL {
+		t.Fatalf("git argv = %q, want [clone -- %q <tempdir>]", argv, cloneURL)
+	}
+	if !strings.HasPrefix(filepath.Base(argv[3]), ".repo.clone-") {
+		t.Errorf("git clone target = %q, want the temporary sibling directory", argv[3])
+	}
+}
+
+// TestEnsureRepoClone_RejectsUnsafeRepoName pins that a repo name that would
+// resolve outside the repo library is refused before anything touches disk or
+// runs git.
+func TestEnsureRepoClone_RejectsUnsafeRepoName(t *testing.T) {
+	markerFilepath := filepath.Join(t.TempDir(), "git-ran")
+	t.Setenv("FAKE_GIT_MARKER", markerFilepath)
+	installFakeGit(t, `touch "$FAKE_GIT_MARKER"; exit 1`)
+
+	agencDirpath := filepath.Join(t.TempDir(), "agenc")
+	for _, repoName := range []string{"github.com/../../escape", "github.com/owner/..", "../escape/x"} {
+		if _, err := EnsureRepoClone(context.Background(), agencDirpath, repoName, "https://github.com/owner/repo.git"); err == nil {
+			t.Errorf("EnsureRepoClone(%q) succeeded, want an error", repoName)
+		}
+	}
+	if _, err := os.Stat(markerFilepath); err == nil {
+		t.Error("git ran for an unsafe repo name")
+	}
+	if _, err := os.Stat(agencDirpath); err == nil {
+		t.Error("EnsureRepoClone created directories for an unsafe repo name")
+	}
+}

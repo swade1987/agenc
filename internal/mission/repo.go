@@ -242,14 +242,13 @@ var githubSSHProtoRegex = regexp.MustCompile(`^ssh://git@github\.com/([^/]+)/([^
 func ParseGitHubRemoteURL(remoteURL string) (string, error) {
 	remoteURL = strings.TrimSpace(remoteURL)
 
-	if m := githubSSHRegex.FindStringSubmatch(remoteURL); m != nil {
-		return fmt.Sprintf("github.com/%s/%s", m[1], m[2]), nil
-	}
-	if m := githubHTTPSRegex.FindStringSubmatch(remoteURL); m != nil {
-		return fmt.Sprintf("github.com/%s/%s", m[1], m[2]), nil
-	}
-	if m := githubSSHProtoRegex.FindStringSubmatch(remoteURL); m != nil {
-		return fmt.Sprintf("github.com/%s/%s", m[1], m[2]), nil
+	for _, re := range []*regexp.Regexp{githubSSHRegex, githubHTTPSRegex, githubSSHProtoRegex} {
+		if m := re.FindStringSubmatch(remoteURL); m != nil {
+			if err := validateOwnerAndRepo(m[1], m[2]); err != nil {
+				return "", stacktrace.NewError("remote URL '%s' does not name a GitHub repository: %v", remoteURL, err)
+			}
+			return fmt.Sprintf("github.com/%s/%s", m[1], m[2]), nil
+		}
 	}
 
 	return "", stacktrace.NewError("remote URL '%s' is not a GitHub URL; only GitHub repositories are supported", remoteURL)
@@ -309,7 +308,10 @@ func cloneInOwnProcessGroup(stdinIsTerminal bool) bool {
 // process's stderr, so clone progress never reaches machine-readable stdout.
 // The clone is also bounded by gitOperationTimeout.
 func EnsureRepoClone(ctx context.Context, agencDirpath string, repoName string, cloneURL string) (string, error) {
-	cloneDirpath := config.GetRepoDirpath(agencDirpath, repoName)
+	cloneDirpath, err := LibraryRepoDirpath(agencDirpath, repoName)
+	if err != nil {
+		return "", err
+	}
 
 	// If already cloned, return immediately
 	if _, err := os.Stat(cloneDirpath); err == nil {
@@ -354,7 +356,9 @@ func CloneIntoPlace(ctx context.Context, cloneDirpath string, cloneURL string, t
 	cloneCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	gitCmd := exec.CommandContext(cloneCtx, "git", "clone", cloneURL, tempDirpath)
+	// "--" ends git's options, so a cloneURL beginning with "-" (for example
+	// "--upload-pack=<cmd>") is taken as a repository, never as an option.
+	gitCmd := exec.CommandContext(cloneCtx, "git", "clone", "--", cloneURL, tempDirpath)
 	gitCmd.Stdout = output
 	gitCmd.Stderr = output
 	if cloneInOwnProcessGroup(stdinIsTerminal()) {
@@ -396,22 +400,26 @@ func CloneIntoPlace(ctx context.Context, cloneDirpath string, cloneURL string, t
 //   - If an HTTPS URL is provided, returns HTTPS clone URL
 //   - If just "owner/repo" is provided, uses preferSSH to decide (true = SSH, false = HTTPS)
 func ParseRepoReference(ref string, preferSSH bool, defaultOwner string) (repoName string, cloneURL string, err error) {
+	originalRef := ref
+	invalidName := func(nameErr error) error {
+		return stacktrace.NewError("invalid repo reference '%s': %v", originalRef, nameErr)
+	}
+
 	// Expand shorthand if it's a single word and defaultOwner is set
 	if defaultOwner != "" && !strings.Contains(ref, "/") {
 		ref = defaultOwner + "/" + ref
 	}
 	// Check for SSH URL formats first
-	if m := githubSSHRegex.FindStringSubmatch(ref); m != nil {
-		owner, repo := m[1], m[2]
-		repoName = fmt.Sprintf("github.com/%s/%s", owner, repo)
-		cloneURL = fmt.Sprintf("git@github.com:%s/%s.git", owner, repo)
-		return repoName, cloneURL, nil
-	}
-	if m := githubSSHProtoRegex.FindStringSubmatch(ref); m != nil {
-		owner, repo := m[1], m[2]
-		repoName = fmt.Sprintf("github.com/%s/%s", owner, repo)
-		cloneURL = fmt.Sprintf("git@github.com:%s/%s.git", owner, repo)
-		return repoName, cloneURL, nil
+	for _, re := range []*regexp.Regexp{githubSSHRegex, githubSSHProtoRegex} {
+		if m := re.FindStringSubmatch(ref); m != nil {
+			owner, repo := m[1], m[2]
+			if err := validateOwnerAndRepo(owner, repo); err != nil {
+				return "", "", invalidName(err)
+			}
+			repoName = fmt.Sprintf("github.com/%s/%s", owner, repo)
+			cloneURL = fmt.Sprintf("git@github.com:%s/%s.git", owner, repo)
+			return repoName, cloneURL, nil
+		}
 	}
 
 	// Check for HTTPS URL format
@@ -425,6 +433,9 @@ func ParseRepoReference(ref string, preferSSH bool, defaultOwner string) (repoNa
 		segments := strings.SplitN(ref, "/", 4)
 		if len(segments) >= 3 {
 			owner, repo := segments[1], segments[2]
+			if err := validateOwnerAndRepo(owner, repo); err != nil {
+				return "", "", invalidName(err)
+			}
 			repoName = fmt.Sprintf("github.com/%s/%s", owner, repo)
 			cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", owner, repo)
 			return repoName, cloneURL, nil
@@ -449,8 +460,8 @@ func ParseRepoReference(ref string, preferSSH bool, defaultOwner string) (repoNa
 		return "", "", stacktrace.NewError("invalid repo reference '%s'; expected 'owner/repo', 'github.com/owner/repo', or a GitHub URL", ref)
 	}
 
-	if owner == "" || repo == "" {
-		return "", "", stacktrace.NewError("invalid repo reference '%s'; owner and repo must be non-empty", ref)
+	if err := validateOwnerAndRepo(owner, repo); err != nil {
+		return "", "", invalidName(err)
 	}
 
 	repoName = fmt.Sprintf("github.com/%s/%s", owner, repo)
@@ -460,6 +471,64 @@ func ParseRepoReference(ref string, preferSSH bool, defaultOwner string) (repoNa
 		cloneURL = fmt.Sprintf("https://github.com/%s/%s.git", owner, repo)
 	}
 	return repoName, cloneURL, nil
+}
+
+// gitHubNameRegex matches the characters GitHub allows in an owner or repo
+// name: ASCII letters, digits, '-', '_' and '.'.
+var gitHubNameRegex = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// validateGitHubName reports whether name, the kind component ("owner", "repo"
+// or "host") of a repo name, is safe to use as one path segment of the repo
+// library and as part of a clone URL. Beyond GitHub's character set it rejects
+// "." and "..", which would move the library path, and a leading '-', which git
+// could read as an option. A leading '.' is otherwise valid (".github").
+func validateGitHubName(kind string, name string) error {
+	if name == "." || name == ".." || strings.HasPrefix(name, "-") || !gitHubNameRegex.MatchString(name) {
+		return fmt.Errorf("%s '%s' is not a valid GitHub name", kind, name)
+	}
+	return nil
+}
+
+// validateOwnerAndRepo applies validateGitHubName to both components of a
+// GitHub repository, owner first.
+func validateOwnerAndRepo(owner string, repo string) error {
+	if err := validateGitHubName("owner", owner); err != nil {
+		return err
+	}
+	return validateGitHubName("repo", repo)
+}
+
+// ValidateRepoName checks that repoName is a canonical library repo name,
+// "<host>/<owner>/<repo>", whose every component passes validateGitHubName.
+// Use it on any repo name that arrives from outside the process (a request
+// path or body) before building a path from it.
+func ValidateRepoName(repoName string) error {
+	parts := strings.Split(repoName, "/")
+	if len(parts) != 3 {
+		return stacktrace.NewError("invalid repo name '%s'; expected 'host/owner/repo'", repoName)
+	}
+	for i, kind := range []string{"host", "owner", "repo"} {
+		if err := validateGitHubName(kind, parts[i]); err != nil {
+			return stacktrace.NewError("invalid repo name '%s': %v", repoName, err)
+		}
+	}
+	return nil
+}
+
+// LibraryRepoDirpath returns the repo library path for repoName after checking
+// that the name is valid (ValidateRepoName) and that the cleaned path lies
+// inside the library root. Filesystem operations on a library repo whose name
+// came from input go through this rather than config.GetRepoDirpath.
+func LibraryRepoDirpath(agencDirpath string, repoName string) (string, error) {
+	if err := ValidateRepoName(repoName); err != nil {
+		return "", err
+	}
+	reposDirpath := filepath.Clean(config.GetReposDirpath(agencDirpath))
+	repoDirpath := filepath.Clean(config.GetRepoDirpath(agencDirpath, repoName))
+	if !strings.HasPrefix(repoDirpath, reposDirpath+string(os.PathSeparator)) {
+		return "", stacktrace.NewError("repo name '%s' resolves outside the repo library '%s'", repoName, reposDirpath)
+	}
+	return repoDirpath, nil
 }
 
 // ResolveRepoCloneDirpath returns the agenc-owned clone path for a
