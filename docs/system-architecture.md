@@ -86,6 +86,7 @@ The server is a long-running HTTP API process that listens on a unix socket. It 
 
 Current endpoints:
 - `GET /health` — returns `{"status": "ok", "version": "<version>"}`
+- `GET /doctor` — what `agenc doctor` prints: the server's version, its effective `shellPathMode` and where its PATH came from, the PATH itself, where claude resolves (path and source) and what `claude --version` prints (5-second limit), plus a list of pass/fail checks. Waits for shell PATH resolution and reads `config.yml` from disk, so it reports what a spawn would find
 - `GET /server/logs` — returns server log content as plain text (supports `source` and `mode` query params)
 - `GET /missions` — lists all missions (supports `include_archived`, `source`, `source_id`, and `shown_with_pane` query params; `shown_with_pane=<block>` keeps only missions shown in the session that shows that block, resolved server-side through the terminal backend, and an unresolvable block is 400)
 - `GET /missions/{id}` — get a single mission by ID (supports short ID resolution)
@@ -535,7 +536,8 @@ HTTP API server that listens on a unix socket. Serves mission lifecycle endpoint
 - `handle_crons.go` — cron CRUD endpoints (`GET /crons` list, `POST /crons` create with sleepGuard, `PATCH /crons/{name}` update, `DELETE /crons/{name}` remove). All mutations acquire the config lock, read-modify-write config.yml, update cachedConfig, and trigger cron sync to launchd
 - `handle_cron_logs.go` — cron log endpoint (`GET /crons/{id}/logs`)
 - `cron_syncer.go` — cron syncer: synchronizes `config.yml` cron jobs to macOS launchd plists in `~/Library/LaunchAgents/`, reconciles orphaned plists on startup, skips writes and reloads when plist content is unchanged. Each plist's PATH is the user's shell PATH when start-up resolution succeeded, else a fixed list (see "Shell PATH resolution at start")
-- `shell_path.go` — start-up PATH resolution: runs the user's shell once in the background via `internal/shellpath`, adopts its PATH, hands the shell's own PATH to the cron syncer, and gates the users of PATH until it finishes (see "Shell PATH resolution at start")
+- `shell_path.go` — start-up PATH resolution: runs the user's shell once in the background via `internal/shellpath`, adopts its PATH, hands the shell's own PATH to the cron syncer, and gates the users of PATH until it finishes (see "Shell PATH resolution at start"). Records the effective mode and where the PATH came from for `GET /doctor`
+- `doctor.go` — `GET /doctor` handler: resolves claude through `internal/claudebin` as a spawn would and runs its `--version` with a time-out. `cmd/doctor.go` renders the response and, when the server is not running, says so and resolves claude from the CLI's own shell instead; it never starts the server
 - `config_watcher.go` — config watcher loop (fsnotify on `config.yml`, debounced, updates cached `AgencConfig` via `atomic.Pointer`, triggers cron sync to launchd plists, and reconciles writeable-copy watchers)
 - `pool.go` — mission-level pool logic over the terminal backend: `resolveUnlinkTargets`, `computeMissionAttached`, `countAttachedToNonPool`, `isMissionAttachedToNonPool`, and `linkedPaneIDs` / `linkedPaneSessions` (derived from the backend's `LinkedSessions`, empty on failure). No file in this package runs tmux directly; `TestNoTmuxExecInServerPackage` enforces that
 - `keybindings_writer.go` — keybindings writer loop (writes and sources tmux keybindings file on a fixed interval)

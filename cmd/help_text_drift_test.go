@@ -40,6 +40,9 @@ var externalToolFlagNames = map[string]bool{
 	// passthrough's main use.
 	"model":  true,
 	"effort": true,
+	// `claude --version`, which `agenc doctor` runs; its help text and docs
+	// name it as what the claude section reports.
+	"version": true,
 
 	// Homebrew's, from the "$(brew --prefix)" install path in the completion
 	// help text Cobra generates for us.

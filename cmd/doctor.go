@@ -1,27 +1,56 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/mieubrisse/stacktrace"
 	"github.com/spf13/cobra"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
+	"github.com/odyssey/agenc/internal/server"
+	"github.com/odyssey/agenc/internal/version"
 )
 
 var doctorCmd = &cobra.Command{
 	Use:   doctorCmdStr,
-	Short: "Check for common configuration issues",
-	Args:  cobra.NoArgs,
-	RunE:  runDoctor,
+	Short: "Report how the server finds claude, and check configuration",
+	Long: `Report the facts needed to tell why a mission cannot find or run claude, as
+the AgenC server sees them, then run a few local configuration checks.
+
+Sections:
+  AgenC CLI     the CLI's version
+  AgenC server  the server's version (flagged when it differs from the CLI's),
+                its effective shellPathMode, and where its PATH came from
+  PATH          the server's PATH, one entry per line
+  claude        where claude resolves, from which source (env, config, PATH
+                or fallback), and what 'claude --version' prints (5-second limit)
+  Checks        one OK or -- line per check
+
+The server does the work; doctor never starts it. When the server is not
+running or does not answer, doctor says so and shows how claude resolves from
+this shell instead, which may differ from what the server would find.
+
+Exits 1 when the server is unreachable, claude does not resolve or does not
+run, or the server's version differs from the CLI's. The local configuration
+checks that follow are advisory and do not change the exit code.`,
+	Args: cobra.NoArgs,
+	RunE: runDoctor,
 }
 
 func init() {
 	rootCmd.AddCommand(doctorCmd)
 }
+
+// errDoctorFoundProblems is what runDoctor returns when a check failed, so
+// the process exits 1. The report itself has already said what failed.
+var errDoctorFoundProblems = errors.New("doctor found problems; see the checks above")
 
 // checkResult represents the outcome of a single doctor check.
 type checkResult struct {
@@ -31,29 +60,181 @@ type checkResult struct {
 }
 
 func runDoctor(cmd *cobra.Command, args []string) error {
-	checks := []checkResult{
+	agencDirpath, err := config.GetAgencDirpath()
+	if err != nil {
+		return stacktrace.Propagate(err, "failed to get agenc directory path")
+	}
+
+	resp, serverErr := fetchDoctorReport(agencDirpath)
+	var local doctorLocalView
+	if serverErr != nil {
+		local = localDoctorView(agencDirpath)
+	}
+	failed := renderDoctorReport(os.Stdout, version.Version, resp, serverErr, local)
+
+	fmt.Println()
+	fmt.Println("Local configuration (advisory; does not change the exit code)")
+	printLocalChecks([]checkResult{
 		checkTmuxKeybindingsInjected(),
 		checkOAuthTokenPermissions(),
 		checkWrapperSocketPermissions(),
 		checkNoClaudeModificationsOverlay(),
+	})
+
+	if failed {
+		return errDoctorFoundProblems
+	}
+	return nil
+}
+
+// fetchDoctorReport asks the running server for GET /doctor. It does not
+// start a server: doctor reports on the server that is running, and one it
+// started from this shell would inherit this shell's PATH and hide the
+// problem being diagnosed.
+func fetchDoctorReport(agencDirpath string) (*server.DoctorResponse, error) {
+	if !server.IsRunning(config.GetServerPIDFilepath(agencDirpath)) {
+		return nil, errors.New("the AgenC server is not running")
+	}
+	resp, err := server.NewClient(config.GetServerSocketFilepath(agencDirpath)).GetDoctor()
+	if err != nil {
+		return nil, fmt.Errorf("the AgenC server did not answer: %v", err)
+	}
+	return resp, nil
+}
+
+// doctorLocalView is the CLI's own view, shown only when the server cannot
+// be asked: this shell's PATH and where claude resolves from it.
+type doctorLocalView struct {
+	Path   string
+	Claude server.DoctorClaude
+}
+
+// localDoctorView resolves claude from this shell, with config's claudeBinary.
+func localDoctorView(agencDirpath string) doctorLocalView {
+	view := doctorLocalView{Path: os.Getenv("PATH")}
+	cfg, _, err := config.ReadAgencConfig(agencDirpath)
+	if err != nil {
+		view.Claude.Error = "config.yml could not be read: " + err.Error()
+		return view
+	}
+	r, err := claudebin.Resolve(cfg.ClaudeBinary)
+	if err != nil {
+		view.Claude.Error = err.Error()
+		return view
+	}
+	view.Claude.Path = r.Path
+	view.Claude.Source = r.Source
+	return view
+}
+
+// renderDoctorReport writes the report as plain text, with no ANSI escapes,
+// and returns whether any check failed. resp is nil when serverErr says why
+// the server could not be asked; local is then what is shown instead.
+func renderDoctorReport(w io.Writer, cliVersion string, resp *server.DoctorResponse, serverErr error, local doctorLocalView) bool {
+	fmt.Fprintln(w, "AgenC CLI")
+	fmt.Fprintf(w, "  version: %s\n", cliVersion)
+	fmt.Fprintln(w)
+
+	if resp == nil {
+		fmt.Fprintln(w, "AgenC server")
+		fmt.Fprintf(w, "  not reachable: %v\n", serverErr)
+		fmt.Fprintf(w, "  Start it with '%s %s %s' and run '%s %s' again. Until then, what follows is\n",
+			agencCmdStr, serverCmdStr, startCmdStr, agencCmdStr, doctorCmdStr)
+		fmt.Fprintln(w, "  this shell's own view, which may differ from what the server would find.")
+		fmt.Fprintln(w)
+		writeDoctorPATH(w, "PATH (this shell)", local.Path)
+		writeDoctorClaude(w, "claude (as this shell resolves it)", local.Claude, false)
+		checks := []server.DoctorCheck{{Name: "server reachable", Detail: serverErr.Error()}}
+		if local.Claude.Error != "" {
+			checks = append(checks, server.DoctorCheck{Name: "claude resolves (this shell)", Detail: firstLineOf(local.Claude.Error)})
+		} else {
+			checks = append(checks, server.DoctorCheck{Name: "claude resolves (this shell)", OK: true,
+				Detail: fmt.Sprintf("%s (from %s)", local.Claude.Path, local.Claude.Source)})
+		}
+		return writeDoctorChecks(w, checks)
 	}
 
-	allPassed := true
+	fmt.Fprintln(w, "AgenC server")
+	versionCheck := server.DoctorCheck{Name: "server version matches CLI", OK: true, Detail: resp.ServerVersion}
+	if warning := serverVersionWarning(resp.ServerVersion, cliVersion); warning != "" {
+		versionCheck.OK = false
+		versionCheck.Detail = strings.TrimSpace(strings.TrimPrefix(warning, "⚠"))
+		fmt.Fprintf(w, "  version: %s  (differs from the CLI's %s)\n", resp.ServerVersion, cliVersion)
+	} else {
+		fmt.Fprintf(w, "  version: %s\n", resp.ServerVersion)
+	}
+	fmt.Fprintf(w, "  shellPathMode: %s\n", resp.ShellPathMode)
+	fmt.Fprintf(w, "  PATH source: %s\n", resp.PathSource)
+	fmt.Fprintln(w)
+	writeDoctorPATH(w, "PATH", resp.Path)
+	writeDoctorClaude(w, "claude", resp.Claude, true)
+	return writeDoctorChecks(w, append(append([]server.DoctorCheck{}, resp.Checks...), versionCheck))
+}
+
+// writeDoctorPATH prints a PATH one entry per line under title.
+func writeDoctorPATH(w io.Writer, title, path string) {
+	fmt.Fprintln(w, title)
+	if path == "" {
+		fmt.Fprintln(w, "  (empty)")
+	}
+	for _, entry := range strings.Split(path, ":") {
+		if entry != "" {
+			fmt.Fprintf(w, "  %s\n", entry)
+		}
+	}
+	fmt.Fprintln(w)
+}
+
+// writeDoctorClaude prints where claude resolves and, when it does not, the
+// full error, whose later lines say how to fix it.
+func writeDoctorClaude(w io.Writer, title string, c server.DoctorClaude, withVersion bool) {
+	fmt.Fprintln(w, title)
+	if c.Path != "" {
+		fmt.Fprintf(w, "  path: %s\n", c.Path)
+		fmt.Fprintf(w, "  source: %s\n", c.Source)
+	}
+	if withVersion && c.Version != "" {
+		fmt.Fprintf(w, "  version: %s\n", c.Version)
+	}
+	if c.Error != "" {
+		fmt.Fprintln(w, "  error:")
+		for _, line := range strings.Split(c.Error, "\n") {
+			fmt.Fprintf(w, "    %s\n", line)
+		}
+	}
+	fmt.Fprintln(w)
+}
+
+// writeDoctorChecks prints one line per check and returns whether any failed.
+func writeDoctorChecks(w io.Writer, checks []server.DoctorCheck) bool {
+	fmt.Fprintln(w, "Checks")
+	failed := false
+	for _, c := range checks {
+		marker := "OK"
+		if !c.OK {
+			marker = "--"
+			failed = true
+		}
+		fmt.Fprintf(w, "  %s  %s: %s\n", marker, c.Name, c.Detail)
+	}
+	return failed
+}
+
+// firstLineOf returns s up to its first newline.
+func firstLineOf(s string) string {
+	return strings.SplitN(s, "\n", 2)[0]
+}
+
+// printLocalChecks prints the CLI-side configuration checks.
+func printLocalChecks(checks []checkResult) {
 	for _, check := range checks {
 		if check.passed {
 			fmt.Printf("  OK  %s\n", check.name)
 		} else {
-			allPassed = false
 			fmt.Printf("  --  %s\n", check.name)
 			fmt.Printf("      %s\n", check.message)
 		}
 	}
-
-	if allPassed {
-		fmt.Println("\nAll checks passed.")
-	}
-
-	return nil
 }
 
 // checkTmuxKeybindingsInjected verifies that the user's tmux.conf contains

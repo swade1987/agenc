@@ -149,7 +149,7 @@ agenc config get claudeBinary
 agenc config unset claudeBinary
 ```
 
-When nothing is found, the error lists the `PATH` searched and every location tried, and names the two fixes: set `claudeBinary`, or restart the server (`agenc server stop`) from a shell whose `PATH` finds claude. The server's start-up log line beginning `Shell PATH:` also says where claude resolved and from which source.
+When nothing is found, the error lists the `PATH` searched and every location tried, and names the two fixes: set `claudeBinary`, or restart the server (`agenc server stop`) from a shell whose `PATH` finds claude. The server's start-up log line beginning `Shell PATH:` also says where claude resolved and from which source, and `agenc doctor` reports the same, along with the server's `PATH` and what `claude --version` prints.
 
 repoConfig
 ----------

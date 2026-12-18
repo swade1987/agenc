@@ -132,6 +132,10 @@ type Server struct {
 	// waitForShellPATH treats as ready.
 	shellPATHReady chan struct{}
 
+	// shellPATHState records what shell PATH resolution decided, for GET
+	// /doctor; see shellPATHReport.
+	shellPATHState atomic.Pointer[shellPATHStatus]
+
 	// cronSyncMu serialises cron syncs; see syncCachedCrons.
 	cronSyncMu sync.Mutex
 }
@@ -421,6 +425,7 @@ func (s *Server) syncCachedCrons() error {
 
 func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /health", appHandler(s.requestLogger, s.handleHealth))
+	mux.Handle("GET /doctor", appHandler(s.requestLogger, s.handleDoctor))
 	mux.Handle("GET /server/logs", appHandler(s.requestLogger, s.handleServerLogs))
 	mux.Handle("GET /missions", appHandler(s.requestLogger, s.handleListMissions))
 	mux.Handle("GET /missions/search", appHandler(s.requestLogger, s.handleSearchMissions))
