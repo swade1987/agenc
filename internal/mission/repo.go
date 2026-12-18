@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mieubrisse/stacktrace"
@@ -269,10 +270,24 @@ func ExtractGitHubRepoName(repoDirpath string) (string, error) {
 	return ParseGitHubRemoteURL(strings.TrimSpace(string(output)))
 }
 
+// cloneWaitDelay bounds how long a cancelled clone waits for git's output
+// pipes to close after its process group has been killed.
+const cloneWaitDelay = 2 * time.Second
+
 // EnsureRepoClone clones the repo into $AGENC_DIRPATH/repos/ if not already
 // present. Uses the provided cloneURL for the clone. Returns the clone
 // directory path.
-func EnsureRepoClone(agencDirpath string, repoName string, cloneURL string) (string, error) {
+//
+// The final path only ever holds a complete clone: git clones into a temporary
+// sibling directory (named ".<leaf>.clone-<random>"), which is renamed into
+// place only after git succeeds. If a concurrent clone puts the final path in
+// place first, this one deletes its copy and returns the existing clone.
+//
+// Cancelling ctx stops the clone: git runs in its own process group, and the
+// whole group is killed, so helpers such as git-remote-https die too. git's
+// stdout goes to this process's stderr, so clone progress never reaches
+// machine-readable stdout. The clone is also bounded by gitOperationTimeout.
+func EnsureRepoClone(ctx context.Context, agencDirpath string, repoName string, cloneURL string) (string, error) {
 	cloneDirpath := config.GetRepoDirpath(agencDirpath, repoName)
 
 	// If already cloned, return immediately
@@ -280,22 +295,46 @@ func EnsureRepoClone(agencDirpath string, repoName string, cloneURL string) (str
 		return cloneDirpath, nil
 	}
 
-	// Create intermediate directories then remove the leaf so git clone can create it
-	if err := os.MkdirAll(cloneDirpath, 0755); err != nil {
-		return "", stacktrace.Propagate(err, "failed to create directory '%s'", cloneDirpath)
-	}
-	if err := os.Remove(cloneDirpath); err != nil {
-		return "", stacktrace.Propagate(err, "failed to remove placeholder directory '%s'", cloneDirpath)
+	parentDirpath := filepath.Dir(cloneDirpath)
+	if err := os.MkdirAll(parentDirpath, 0755); err != nil {
+		return "", stacktrace.Propagate(err, "failed to create directory '%s'", parentDirpath)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), gitOperationTimeout)
+	tempDirpath, err := os.MkdirTemp(parentDirpath, "."+filepath.Base(cloneDirpath)+".clone-")
+	if err != nil {
+		return "", stacktrace.Propagate(err, "failed to create a temporary clone directory in '%s'", parentDirpath)
+	}
+	// Removes the temporary directory on every path that does not rename it
+	// into place; after a successful rename it no longer exists.
+	defer func() { _ = os.RemoveAll(tempDirpath) }()
+
+	cloneCtx, cancel := context.WithTimeout(ctx, gitOperationTimeout)
 	defer cancel()
 
-	gitCmd := exec.CommandContext(ctx, "git", "clone", cloneURL, cloneDirpath)
-	gitCmd.Stdout = os.Stdout
+	gitCmd := exec.CommandContext(cloneCtx, "git", "clone", cloneURL, tempDirpath)
+	gitCmd.Stdout = os.Stderr
 	gitCmd.Stderr = os.Stderr
+	// Own process group, killed whole on cancel, so git's helpers die too.
+	// AgenC builds for darwin and linux only (.goreleaser.yaml).
+	gitCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	gitCmd.Cancel = func() error { return syscall.Kill(-gitCmd.Process.Pid, syscall.SIGKILL) }
+	gitCmd.WaitDelay = cloneWaitDelay
 	if err := gitCmd.Run(); err != nil {
+		if ctxErr := cloneCtx.Err(); ctxErr != nil {
+			return "", stacktrace.Propagate(ctxErr, "clone of '%s' stopped: %v", cloneURL, err)
+		}
 		return "", stacktrace.Propagate(err, "failed to clone '%s'", cloneURL)
+	}
+
+	// A concurrent clone may have finished first; keep its copy.
+	if _, err := os.Stat(cloneDirpath); err == nil {
+		return cloneDirpath, nil
+	}
+	if err := os.Rename(tempDirpath, cloneDirpath); err != nil {
+		if _, statErr := os.Stat(cloneDirpath); statErr == nil {
+			return cloneDirpath, nil
+		}
+		return "", stacktrace.Propagate(err, "failed to move the clone of '%s' into place", cloneURL)
 	}
 
 	return cloneDirpath, nil

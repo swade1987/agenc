@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -621,7 +622,7 @@ func promptForRepoLocator() (*repo.RepoResolutionResult, error) {
 
 		// Get default GitHub user now that we know we need to resolve a repo reference
 		defaultGitHubUser := repo.GetDefaultGitHubUser()
-		result, err := repo.ResolveAsRepoReference(agencDirpath, input, defaultGitHubUser)
+		result, err := repo.ResolveAsRepoReference(context.Background(), agencDirpath, input, defaultGitHubUser)
 		if err != nil {
 			fmt.Printf("Invalid repo: %v\n", err)
 			fmt.Println("Please try again.")

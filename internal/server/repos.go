@@ -290,7 +290,7 @@ func (s *Server) handleAddRepo(w http.ResponseWriter, r *http.Request) error {
 			"'%s' is not a valid repo reference; expected owner/repo, a URL, or a local path", req.Reference)
 	}
 
-	result, err := repo.ResolveAsRepoReference(s.agencDirpath, req.Reference, defaultGitHubUser)
+	result, err := repo.ResolveAsRepoReference(r.Context(), s.agencDirpath, req.Reference, defaultGitHubUser)
 	if err != nil {
 		return newHTTPErrorf(http.StatusBadRequest, "failed to resolve repo '%s': %v", req.Reference, err)
 	}

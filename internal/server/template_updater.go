@@ -109,7 +109,7 @@ func (s *Server) runRepoUpdateCycle(ctx context.Context) {
 
 // ensureRepoCloned clones the repo if it doesn't already exist. Unlike
 // mission.EnsureRepoClone, this uses CombinedOutput and logs instead of
-// writing to stdout/stderr.
+// writing to stderr.
 func (s *Server) ensureRepoCloned(ctx context.Context, repoName string, cloneURL string) error {
 	cloneDirpath := config.GetRepoDirpath(s.agencDirpath, repoName)
 
