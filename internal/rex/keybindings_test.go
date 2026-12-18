@@ -343,19 +343,25 @@ func TestGeneratedLuaHasNoRuntimeInterpolation(t *testing.T) {
 		}
 	}
 
-	// ctx. appears only inside the argv helper's caller table constructor.
+	// ctx. appears only inside the argv helper's caller table constructor,
+	// and in switch_to's nil test of ctx.client_id, which reads a value but
+	// never places it in an argument or in code.
+	allowedCtxLines := map[string]bool{
+		`local caller = {{"--block", ctx.block_id}, {"--session", ctx.session_id}}`: true,
+		`if ctx.client_id == nil then`: true,
+	}
 	ctxLines := 0
 	for _, line := range strings.Split(code, "\n") {
 		if !strings.Contains(line, "ctx.") {
 			continue
 		}
 		ctxLines++
-		if strings.TrimSpace(line) != `local caller = {{"--block", ctx.block_id}, {"--session", ctx.session_id}}` {
-			t.Errorf("ctx. used outside the argv table constructor: %q", line)
+		if !allowedCtxLines[strings.TrimSpace(line)] {
+			t.Errorf("ctx. used outside the argv table constructor and the client_id test: %q", line)
 		}
 	}
-	if ctxLines != 1 {
-		t.Errorf("found %d lines with ctx., want 1", ctxLines)
+	if ctxLines != 2 {
+		t.Errorf("found %d lines with ctx., want 2", ctxLines)
 	}
 
 	// Every top-level statement is a local, a function, rex.action or rex.bind.
@@ -469,7 +475,14 @@ func TestGeneratedLuaPaletteHandlesPickReasons(t *testing.T) {
 // cannot show rex.ui.pick: "unsupported" and "no_client" run `agenc rex
 // palette` (an fzf layer) after the silent cancel and before the raise.
 func TestGeneratedLuaPaletteFallsBackToLayer(t *testing.T) {
-	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	all := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	// new_mission, defined above palette, has the same shape; read palette's
+	// own body.
+	start := strings.Index(all, "local function palette(ctx)")
+	if start < 0 {
+		t.Fatal("generated Lua has no palette function")
+	}
+	code := all[start:]
 	cancelled := strings.Index(code, `if why == "cancelled" then`)
 	fallback := strings.Index(code, `if why == "unsupported" or why == "no_client" then`)
 	runPalette := strings.Index(code, `run(argv(ctx, "palette"), 10)`)
@@ -503,5 +516,92 @@ func TestGeneratedLuaEnvCarriesEditorOnlyWhenSet(t *testing.T) {
 	want := `local env = {PATH = "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin", EDITOR = "ed -s \"x\""}`
 	if !strings.Contains(GenerateAgencLua(p), want) {
 		t.Errorf("EDITOR not emitted as an escaped constant:\n%s", GenerateAgencLua(p))
+	}
+}
+
+// TestGeneratedLuaSwitchesToNewMissionTab pins the tab switch after a palette
+// command creates a mission: the location JSON that dispatch and
+// create-mission print is handed to switch_to, which queues session.select
+// for the calling app inside a pcall, and only when Rex named a client.
+// rex.client.queue is the call proven on a real device to switch the calling
+// app's tab; rex.client.perform did not.
+func TestGeneratedLuaSwitchesToNewMissionTab(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		`local function switch_to(ctx, stdout)`,
+		`if ctx.client_id == nil then`,
+		`pcall(rex.client.queue, "session.select", {session_id = data.session_id, window_id = data.window_id})`,
+		`local r = run(argv(ctx, "dispatch", {command}), 25)`,
+		`switch_to(ctx, r.stdout)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
+	}
+	if strings.Contains(code, "rex.client.perform") {
+		t.Error("generated Lua uses rex.client.perform, which did not switch the tab")
+	}
+}
+
+// TestGeneratedLuaNewMissionFlow pins the native New Mission flow: items from
+// agenc rex new-mission-items, a rex.ui.pick, a rex.ui.input for a GitHub
+// ref, then agenc rex create-mission; the floating layer stays the fallback
+// when the items are not native or the app cannot show prompts.
+func TestGeneratedLuaNewMissionFlow(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		`local function new_mission(ctx)`,
+		`run(argv(ctx, "new-mission-items"), 10)`,
+		`if data.native ~= true then`,
+		`dispatch(ctx, "newMission")`,
+		`placeholder = "Search repos"`,
+		`"New Mission got no answer: "`,
+		`error("New Mission returned an unexpected answer", 0)`,
+		`if choice == "github" then`,
+		`rex.ui.input{title = "Github Repo", placeholder = "owner/repo, or a GitHub URL"}`,
+		`table.concat({"github:", ref})`,
+		`local r = run(argv(ctx, "create-mission", {choice}), 25)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
+	}
+	// The fallback must come after the silent cancel, and mention only the
+	// two reasons that mean the app cannot show a prompt.
+	fn := code[strings.Index(code, `local function new_mission(ctx)`):]
+	cancelled := strings.Index(fn, `if why == "cancelled" then`)
+	fallback := strings.Index(fn, `if why == "unsupported" or why == "no_client" then`)
+	if cancelled < 0 || fallback < 0 || cancelled > fallback {
+		t.Errorf("new_mission: cancelled=%d fallback=%d, want cancel first", cancelled, fallback)
+	}
+}
+
+// TestGeneratedLuaRoutesNewMissionNatively: both entry points, the palette's
+// pick and a key bound to newMission, go through new_mission.
+func TestGeneratedLuaRoutesNewMissionNatively(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		"if choice == \"newMission\" then\n    new_mission(ctx)",
+		"if command == \"newMission\" then\n      new_mission(ctx)",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
+	}
+}
+
+// TestGeneratedLuaTimeoutSaysMissionIsStarting: a 25-second create that rex.exec
+// reports as timed out (its result carries timed_out = true, probed with
+// rex do on 2026-12-17) raises the message that tells the person where the
+// mission will appear.
+func TestGeneratedLuaTimeoutSaysMissionIsStarting(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		`if r.timed_out and timeout == 25 then`,
+		`error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
 	}
 }

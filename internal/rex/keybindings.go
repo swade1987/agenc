@@ -182,6 +182,12 @@ local function run(a, timeout)
   if r == nil then
     error(trimmed(err), 0)
   end
+  -- Only the commands that create a mission run for 25 seconds. When Rex
+  -- stops one at that limit (its result says timed_out), the server is still
+  -- starting the mission, so say where it will appear rather than "failed".
+  if r.timed_out and timeout == 25 then
+    error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)
+  end
   if not r.ok then
     local msg = trimmed(r.stderr)
     if msg == "" then
@@ -192,8 +198,87 @@ local function run(a, timeout)
   return r
 end
 
+-- switch_to moves the app that ran the action to the window a create just
+-- reported, from one line of JSON {"session_id": ..., "window_id": ...}.
+-- Anything else (no output, bad JSON, an empty id, no calling app) leaves
+-- the app where it is. The ids travel only as table values. rex.client.queue
+-- runs after this action returns, and raises when no app can be asked, so it
+-- sits in a pcall: the mission exists either way.
+local function switch_to(ctx, stdout)
+  if trimmed(stdout) == "" then
+    return
+  end
+  local data = rex.json.decode(stdout)
+  if type(data) ~= "table" then
+    return
+  end
+  if type(data.session_id) ~= "string" or data.session_id == "" then
+    return
+  end
+  if type(data.window_id) ~= "string" or data.window_id == "" then
+    return
+  end
+  if ctx.client_id == nil then
+    return
+  end
+  pcall(rex.client.queue, "session.select", {session_id = data.session_id, window_id = data.window_id})
+end
+
 local function dispatch(ctx, command)
-  run(argv(ctx, "dispatch", {command}), 25)
+  local r = run(argv(ctx, "dispatch", {command}), 25)
+  switch_to(ctx, r.stdout)
+end
+
+-- new_mission shows New Mission as a native picker when agenc says the
+-- caller can have one, then creates the chosen mission and switches to it.
+-- When the items are not native, or the app cannot show prompts, it opens
+-- the fzf New Mission layer instead. A cancel at either prompt is silent.
+local function new_mission(ctx)
+  local items = run(argv(ctx, "new-mission-items"), 10)
+  local data, err = rex.json.decode(items.stdout)
+  if data == nil then
+    error(trimmed(err), 0)
+  end
+  if data.native ~= true then
+    dispatch(ctx, "newMission")
+    return
+  end
+  local choice, why, detail = rex.ui.pick{title = data.title or "New Mission", placeholder = "Search repos", items = data.items or {}}
+  if choice == nil then
+    if why == "cancelled" then
+      return
+    end
+    if why == "unsupported" or why == "no_client" then
+      dispatch(ctx, "newMission")
+      return
+    end
+    local msg = {"New Mission got no answer: ", tostring(why)}
+    if detail ~= nil then
+      msg[#msg + 1] = ": "
+      msg[#msg + 1] = tostring(detail)
+    end
+    error(table.concat(msg), 0)
+  end
+  if type(choice) ~= "string" then
+    error("New Mission returned an unexpected answer", 0)
+  end
+  if choice == "github" then
+    local ref, why, detail = rex.ui.input{title = "Github Repo", placeholder = "owner/repo, or a GitHub URL"}
+    if ref == nil then
+      if why == "cancelled" then
+        return
+      end
+      local msg = {"New Mission got no answer: ", tostring(why)}
+      if detail ~= nil then
+        msg[#msg + 1] = ": "
+        msg[#msg + 1] = tostring(detail)
+      end
+      error(table.concat(msg), 0)
+    end
+    choice = table.concat({"github:", ref})
+  end
+  local r = run(argv(ctx, "create-mission", {choice}), 25)
+  switch_to(ctx, r.stdout)
 end
 
 local function palette(ctx)
@@ -231,6 +316,10 @@ local function palette(ctx)
   if type(choice) ~= "string" then
     error("AgenC palette returned an unexpected answer", 0)
   end
+  if choice == "newMission" then
+    new_mission(ctx)
+    return
+  end
   dispatch(ctx, choice)
 end
 
@@ -250,6 +339,10 @@ rex.action{
     local command = args and args.command
     if command == nil or command == "" then
       palette(ctx)
+      return
+    end
+    if command == "newMission" then
+      new_mission(ctx)
       return
     end
     dispatch(ctx, command)
