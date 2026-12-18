@@ -271,6 +271,14 @@ func TestCreateMissionHandlerShowsWindowInCallingPaneSession(t *testing.T) {
 // pane is shown in "cockpit" and returns the decoded response.
 func createWithCallerPane(t *testing.T, fake *terminal.Fake, body func(callerPane string) string) MissionResponse {
 	t.Helper()
+	return createWithCallerPaneAfterSetup(t, fake, body, nil)
+}
+
+// createWithCallerPaneAfterSetup is createWithCallerPane with a hook that runs
+// once the caller pane is shown in its session and before the create request,
+// so a test can inject Fake errors that must not hit the setup itself.
+func createWithCallerPaneAfterSetup(t *testing.T, fake *terminal.Fake, body func(callerPane string) string, afterSetup func()) MissionResponse {
+	t.Helper()
 	srv := newIdleTimeoutTestServer(t)
 	srv.terminal = fake
 	callerPane, err := fake.CreatePoolWindow("caller", "sh")
@@ -279,6 +287,9 @@ func createWithCallerPane(t *testing.T, fake *terminal.Fake, body func(callerPan
 	}
 	if err := fake.ShowWindow(callerPane, "cockpit", false); err != nil {
 		t.Fatal(err)
+	}
+	if afterSetup != nil {
+		afterSetup()
 	}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/missions", strings.NewReader(body(callerPane)))
@@ -306,7 +317,22 @@ func TestCreateMission_ReportsTerminalLocation(t *testing.T) {
 		t.Errorf("got location %q/%q", resp.TerminalSessionID, resp.TerminalWindowID)
 	}
 	if resp.TmuxPane == nil || *resp.TmuxPane == "" {
-		t.Errorf("expected tmux_pane in the response")
+		t.Fatalf("expected tmux_pane in the response")
+	}
+	if fake.LocationAskedPane != *resp.TmuxPane {
+		t.Errorf("WindowLocation asked about pane %q, want the new mission's pane %q", fake.LocationAskedPane, *resp.TmuxPane)
+	}
+}
+
+func TestCreateMission_ShowWindowFailureHasNoTerminalLocation(t *testing.T) {
+	fake := terminal.NewFake()
+	fake.LocationSessionID = "session:s1"
+	fake.LocationWindowID = "window:w1"
+	resp := createWithCallerPaneAfterSetup(t, fake, func(p string) string {
+		return `{"calling_pane":"` + p + `","no_focus":true}`
+	}, func() { fake.Err["ShowWindow"] = errors.New("show failed") })
+	if resp.TerminalSessionID != "" || resp.TerminalWindowID != "" {
+		t.Errorf("window stayed in the pool but location %q/%q was reported", resp.TerminalSessionID, resp.TerminalWindowID)
 	}
 }
 
