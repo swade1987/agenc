@@ -222,6 +222,9 @@ func callerOwnedEnvAssignments(missionEnv map[string]string) []string {
 // own variables. One that is absent is skipped rather than emitted empty: an
 // empty assignment is not the same as an unset variable, and a hook testing
 // "${AGENC_MISSION_SOURCE:-}" would read the two differently.
+// AGENC_CLAUDE_BIN is the exception that is often present but empty: the server
+// sets it empty in every wrapper it starts without an override, and its only
+// reader (claudebin.Resolve) treats empty as unset.
 //
 // The OAuth token is deliberately not here. It is read from disk rather than
 // from the environment and only when a token file exists, so BuildClaudeCmd
