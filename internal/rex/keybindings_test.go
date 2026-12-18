@@ -466,7 +466,13 @@ func TestGeneratedLuaPaletteHandlesPickReasons(t *testing.T) {
 			t.Errorf("generated palette action lacks %q", want)
 		}
 	}
-	if strings.Contains(code, "if choice == nil then\n    return\n  end") {
+	// attach_mission, defined above palette, rightly returns on a nil
+	// answer that attach_pick has already handled; read palette's own body.
+	paletteAt := strings.Index(code, "local function palette(ctx)")
+	if paletteAt < 0 {
+		t.Fatal("generated Lua has no palette function")
+	}
+	if strings.Contains(code[paletteAt:], "if choice == nil then\n    return\n  end") {
 		t.Error("palette still returns silently on every nil pick, hiding busy/no_client/timeout")
 	}
 }
@@ -649,5 +655,72 @@ func TestGeneratedLuaCreateTimeoutIsOneNamedValue(t *testing.T) {
 	}
 	if n := strings.Count(code, "25"); n != 1 {
 		t.Errorf("the literal 25 appears %d times in the generated Lua, want 1 (the definition)", n)
+	}
+}
+
+// TestGeneratedLuaAttachMissionFlow pins the native Attach Mission flow
+// (#92): items from agenc rex attach-mission-items, a rex.ui.pick that takes
+// typed text, a full-text search for that text through --query and a second
+// pick of its results, then agenc rex attach-mission with the create timeout
+// (a resume can be slow) and the tab switch. The fzf layer stays the
+// fallback when the items are not native or no app can show the picker.
+func TestGeneratedLuaAttachMissionFlow(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		`local function attach_mission(ctx)`,
+		`run(argv(ctx, "attach-mission-items", nil, flags), 10)`,
+		`"AgenC returned an unreadable Attach Mission list"`,
+		`if data.native ~= true then`,
+		`dispatch(ctx, "switchMission")`,
+		`title = "Attach Mission", placeholder = "Filter missions", items = data.items or {}, allow_other = true`,
+		`if type(choice) == "table" and type(choice.text) == "string" then`,
+		`local query = trimmed(choice.text)`,
+		`attach_items(ctx, {table.concat({"--query=", query})})`,
+		`error(table.concat({"No missions match ", query, "."}), 0)`,
+		`title = "Search results", placeholder = "Filter missions", items = items}`,
+		`"Attach Mission got no answer: "`,
+		`error("Attach Mission returned an unexpected answer", 0)`,
+		`local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, true)`,
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
+	}
+	pickAt := strings.Index(code, `local function attach_pick(ctx, spec)`)
+	argvAt := strings.Index(code, `local function argv(ctx, sub, args, flags)`)
+	if pickAt < 0 || argvAt < 0 {
+		t.Fatalf("generated Lua lacks attach_pick (%d) or argv with flags (%d)", pickAt, argvAt)
+	}
+	fn := code[pickAt:]
+	quiet := strings.Index(fn, `if why == "cancelled" or why == "timeout" then`)
+	fallback := strings.Index(fn, `if why == "unsupported" or why == "no_client" or why == "busy" then`)
+	raise := strings.Index(fn, `error(table.concat(msg), 0)`)
+	if quiet < 0 || fallback < 0 || raise < 0 || !(quiet < fallback && fallback < raise) {
+		t.Errorf("attach_pick: quiet=%d fallback=%d raise=%d, want quiet, then fallback, then raise", quiet, fallback, raise)
+	}
+	// Only the first pick takes typed text; the search results are a plain
+	// choice.
+	if n := strings.Count(code, "allow_other"); n != 1 {
+		t.Errorf("allow_other appears %d times, want 1 (the first pick)", n)
+	}
+	// The flags reach agenc before "--", or cobra would read them as
+	// arguments.
+	argvFn := code[argvAt:]
+	if f, dd := strings.Index(argvFn, `for _, v in ipairs(flags or {}) do`), strings.Index(argvFn, `a[#a + 1] = "--"`); f < 0 || dd < 0 || f > dd {
+		t.Errorf("argv: flags at %d, -- at %d, want flags first", f, dd)
+	}
+}
+
+// TestGeneratedLuaRoutesAttachMissionNatively: both entry points, the
+// palette's pick and a key bound to switchMission, go through attach_mission.
+func TestGeneratedLuaRoutesAttachMissionNatively(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	for _, want := range []string{
+		"if choice == \"switchMission\" then\n    attach_mission(ctx)",
+		"if command == \"switchMission\" then\n      attach_mission(ctx)",
+	} {
+		if !strings.Contains(code, want) {
+			t.Errorf("generated Lua lacks %q", want)
+		}
 	}
 }

@@ -175,8 +175,10 @@ func CreateCommandNames(resolved []config.ResolvedPaletteCommand) []string {
 // concatenates strings, and ctx is read only in argv's table constructor.
 const agencLuaPrelude = `
 -- argv builds a fixed argument vector: agenc rex SUB, the caller's block and
--- session when Rex supplies them, then -- and the entries of args.
-local function argv(ctx, sub, args)
+-- session when Rex supplies them, the entries of flags, then -- and the
+-- entries of args. Flags must come before --, or agenc reads them as
+-- arguments.
+local function argv(ctx, sub, args, flags)
   local a = {agenc, "rex", sub}
   local caller = {{"--block", ctx.block_id}, {"--session", ctx.session_id}}
   for _, flag in ipairs(caller) do
@@ -184,6 +186,9 @@ local function argv(ctx, sub, args)
       a[#a + 1] = flag[1]
       a[#a + 1] = flag[2]
     end
+  end
+  for _, v in ipairs(flags or {}) do
+    a[#a + 1] = v
   end
   a[#a + 1] = "--"
   for _, v in ipairs(args or {}) do
@@ -326,6 +331,86 @@ local function new_mission(ctx)
   switch_to(ctx, r.stdout)
 end
 
+-- attach_items runs agenc rex attach-mission-items with flags and returns
+-- its decoded answer: {native = ..., items = {...}}.
+local function attach_items(ctx, flags)
+  local r = run(argv(ctx, "attach-mission-items", nil, flags), 10)
+  local data, err = rex.json.decode(r.stdout)
+  if data == nil then
+    error(trimmed(err), 0)
+  end
+  if type(data) ~= "table" then
+    error("AgenC returned an unreadable Attach Mission list", 0)
+  end
+  return data
+end
+
+-- attach_pick shows one Attach Mission picker and returns the answer, or nil
+-- when there is nothing more to do: the person cancelled or let it time out
+-- (silent), or no app can show the picker and the fzf layer opened instead.
+-- Any other reason is raised. It must not run inside a pcall, where
+-- rex.ui.pick does not work.
+local function attach_pick(ctx, spec)
+  local choice, why, detail = rex.ui.pick(spec)
+  if choice ~= nil then
+    return choice
+  end
+  if why == "cancelled" or why == "timeout" then
+    return nil
+  end
+  if why == "unsupported" or why == "no_client" or why == "busy" then
+    dispatch(ctx, "switchMission")
+    return nil
+  end
+  local msg = {"Attach Mission got no answer: ", tostring(why)}
+  if detail ~= nil then
+    msg[#msg + 1] = ": "
+    msg[#msg + 1] = tostring(detail)
+  end
+  error(table.concat(msg), 0)
+end
+
+-- attach_mission shows Attach Mission as a native picker of the person's
+-- missions. Text typed and submitted instead of a choice runs AgenC's
+-- full-text search, whose results are a second picker. The chosen mission is
+-- attached into the caller's session, resuming it if needed, and the app
+-- switches to its tab. When the items are not native (switchMission was
+-- overridden) or no app can show the picker, the fzf layer opens instead.
+local function attach_mission(ctx)
+  local data = attach_items(ctx)
+  if data.native ~= true then
+    dispatch(ctx, "switchMission")
+    return
+  end
+  local choice = attach_pick(ctx, {title = "Attach Mission", placeholder = "Filter missions", items = data.items or {}, allow_other = true})
+  if choice == nil then
+    return
+  end
+  if type(choice) == "table" and type(choice.text) == "string" then
+    local query = trimmed(choice.text)
+    if query == "" then
+      return
+    end
+    local found = attach_items(ctx, {table.concat({"--query=", query})})
+    local items = found.items or {}
+    if #items == 0 then
+      error(table.concat({"No missions match ", query, "."}), 0)
+    end
+    choice = attach_pick(ctx, {title = "Search results", placeholder = "Filter missions", items = items})
+    if choice == nil then
+      return
+    end
+  end
+  if type(choice) ~= "string" then
+    error("Attach Mission returned an unexpected answer", 0)
+  end
+  -- Attaching a stopped or archived mission resumes it, which can take as
+  -- long as a create, so it gets the create limit and, on a timeout, the
+  -- still-starting message.
+  local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, true)
+  switch_to(ctx, r.stdout)
+end
+
 local function palette(ctx)
   local r = run(argv(ctx, "palette-items"), 10)
   local data, err = rex.json.decode(r.stdout)
@@ -365,6 +450,10 @@ local function palette(ctx)
     new_mission(ctx)
     return
   end
+  if choice == "switchMission" then
+    attach_mission(ctx)
+    return
+  end
   dispatch(ctx, choice)
 end
 
@@ -388,6 +477,10 @@ rex.action{
     end
     if command == "newMission" then
       new_mission(ctx)
+      return
+    end
+    if command == "switchMission" then
+      attach_mission(ctx)
       return
     end
     dispatch(ctx, command)
