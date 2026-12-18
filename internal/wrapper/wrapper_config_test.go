@@ -66,3 +66,28 @@ func TestNewWrapperCarriesConfiguredClaudeBinary(t *testing.T) {
 		t.Fatalf("configuredClaudeBinary = %q, want %q", w.configuredClaudeBinary, "/opt/claude/bin/claude")
 	}
 }
+
+// The configured claudeBinary reaches the built command: with PATH empty, the
+// stand-in named in config is what runs.
+func TestBuildHeadlessClaudeCmdRunsConfiguredClaudeBinary(t *testing.T) {
+	t.Setenv("AGENC_CLAUDE_BIN", "")
+	t.Setenv("PATH", "")
+	standIn := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(standIn, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agencDirpath := t.TempDir()
+	writeWrapperTestConfig(t, agencDirpath, "claudeBinary: "+standIn+"\n")
+
+	w, err := NewWrapper(agencDirpath, "test-mission-uuid", "", "", nil, nil)
+	if err != nil {
+		t.Fatalf("NewWrapper failed: %v", err)
+	}
+	cmd, err := w.buildHeadlessClaudeCmd(false)
+	if err != nil {
+		t.Fatalf("buildHeadlessClaudeCmd: %v", err)
+	}
+	if cmd.Path != standIn {
+		t.Errorf("cmd.Path = %q, want %q", cmd.Path, standIn)
+	}
+}

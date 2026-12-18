@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/odyssey/agenc/internal/config"
 )
 
 // TestGenerateSessionSummaryUsesConfiguredClaudeBinary pins that the
@@ -40,5 +42,26 @@ func TestGenerateSessionSummaryReportsABadConfiguredClaudeBinary(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "claudeBinary") {
 		t.Errorf("error does not name claudeBinary: %v", err)
+	}
+}
+
+// TestProductionSummarizerUsesServerConfigClaudeBinary pins the wiring from
+// the server's cached config to the summarizer the auto-summary cycle runs.
+func TestProductionSummarizerUsesServerConfigClaudeBinary(t *testing.T) {
+	t.Setenv("AGENC_CLAUDE_BIN", "")
+	t.Setenv("PATH", "")
+	standIn := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(standIn, []byte("#!/bin/sh\necho Title from config claude\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{agencDirpath: t.TempDir()}
+	s.cachedConfig.Store(&config.AgencConfig{ClaudeBinary: standIn})
+
+	got, err := s.productionSummarizer()(context.Background(), s.agencDirpath, "please fix login", 10)
+	if err != nil {
+		t.Fatalf("summarize: %v", err)
+	}
+	if got != "Title from config claude" {
+		t.Errorf("summary = %q, want the stand-in's output", got)
 	}
 }

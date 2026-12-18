@@ -48,15 +48,23 @@ type Result struct {
 // fallbackLocations lists where claude's installers put it, in the order they
 // are tried after PATH. It is a variable so tests can point it at a temporary
 // directory; the real machine's /opt/homebrew and /usr/local would otherwise
-// leak into them.
+// leak into them. An empty home means the home directory is unknown: only the
+// absolute locations are returned, and homeRelativeFallbacks names the rest.
 var fallbackLocations = func(home string) []string {
-	return []string{
-		filepath.Join(home, ".local", "bin", "claude"),
-		"/opt/homebrew/bin/claude",
-		"/usr/local/bin/claude",
-		filepath.Join(home, ".claude", "local", "claude"),
+	var locs []string
+	if home != "" {
+		locs = append(locs, filepath.Join(home, ".local", "bin", "claude"))
 	}
+	locs = append(locs, "/opt/homebrew/bin/claude", "/usr/local/bin/claude")
+	if home != "" {
+		locs = append(locs, filepath.Join(home, ".claude", "local", "claude"))
+	}
+	return locs
 }
+
+// homeRelativeFallbacks are the fallback locations that need the home
+// directory, as the error names them when it is unknown.
+var homeRelativeFallbacks = []string{"~/.local/bin/claude", "~/.claude/local/claude"}
 
 // Resolve finds the claude binary. configured is the claudeBinary value from
 // config.yml; pass "" when it is unset.
@@ -73,13 +81,13 @@ func Resolve(configured string) (Result, error) {
 	}
 
 	home, homeErr := os.UserHomeDir()
-	var tried []string
-	if homeErr == nil {
-		tried = fallbackLocations(home)
-		for _, p := range tried {
-			if isExecutableFile(p) {
-				return Result{Path: p, Source: SourceFallback}, nil
-			}
+	if homeErr != nil {
+		home = ""
+	}
+	tried := fallbackLocations(home)
+	for _, p := range tried {
+		if isExecutableFile(p) {
+			return Result{Path: p, Source: SourceFallback}, nil
 		}
 	}
 	return Result{}, notFoundError(tried, homeErr)
@@ -136,10 +144,9 @@ func notFoundError(tried []string, homeErr error) error {
 	var b strings.Builder
 	b.WriteString("claude binary not found\n")
 	fmt.Fprintf(&b, "  PATH searched: %s\n", searched)
-	if len(tried) > 0 {
-		fmt.Fprintf(&b, "  Also tried: %s\n", strings.Join(tried, ", "))
-	} else {
-		fmt.Fprintf(&b, "  Install locations under your home directory were not tried: %v\n", homeErr)
+	fmt.Fprintf(&b, "  Also tried: %s\n", strings.Join(tried, ", "))
+	if homeErr != nil {
+		fmt.Fprintf(&b, "  Not tried, because the home directory is unknown (%v): %s\n", homeErr, strings.Join(homeRelativeFallbacks, ", "))
 	}
 	b.WriteString("To fix it, either:\n")
 	b.WriteString("  - set claudeBinary to claude's absolute path: agenc config set claudeBinary <path> (find it with 'command -v claude' in your terminal); or\n")

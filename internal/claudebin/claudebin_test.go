@@ -279,3 +279,68 @@ func TestResolveNotFoundWithEmptyPATH(t *testing.T) {
 		t.Errorf("error does not say PATH was empty:\n%s", err.Error())
 	}
 }
+
+func TestFallbackLocationsWithoutHomeAreTheAbsoluteTwo(t *testing.T) {
+	got := fallbackLocations("")
+	want := []string{"/opt/homebrew/bin/claude", "/usr/local/bin/claude"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("fallbackLocations(\"\") = %v, want %v", got, want)
+	}
+}
+
+// withUnknownHome unsets HOME and points the fallback list at sysDir for the
+// absolute entries, mirroring the real list's shape: home-relative entries
+// only when home is known.
+func withUnknownHome(t *testing.T, sysDir string) {
+	t.Helper()
+	isolate(t)
+	t.Setenv("HOME", "")
+	orig := fallbackLocations
+	fallbackLocations = func(home string) []string {
+		var locs []string
+		if home != "" {
+			locs = append(locs, filepath.Join(home, ".local", "bin", "claude"))
+		}
+		locs = append(locs, filepath.Join(sysDir, "sys1", "claude"), filepath.Join(sysDir, "sys2", "claude"))
+		if home != "" {
+			locs = append(locs, filepath.Join(home, ".claude", "local", "claude"))
+		}
+		return locs
+	}
+	t.Cleanup(func() { fallbackLocations = orig })
+}
+
+func TestResolveTriesAbsoluteFallbacksWhenHomeIsUnknown(t *testing.T) {
+	sysDir := t.TempDir()
+	withUnknownHome(t, sysDir)
+	want := writeExe(t, filepath.Join(sysDir, "sys2", "claude"))
+
+	got, err := Resolve("")
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if got.Path != want || got.Source != SourceFallback {
+		t.Errorf("Resolve = %+v, want %s from fallback", got, want)
+	}
+}
+
+func TestResolveNotFoundWithUnknownHomeNamesWhatWasAndWasNotTried(t *testing.T) {
+	sysDir := t.TempDir()
+	withUnknownHome(t, sysDir)
+
+	_, err := Resolve("")
+	if err == nil {
+		t.Fatal("Resolve succeeded, want an error")
+	}
+	msg := err.Error()
+	for _, w := range []string{
+		"Also tried: " + filepath.Join(sysDir, "sys1", "claude") + ", " + filepath.Join(sysDir, "sys2", "claude"),
+		"~/.local/bin/claude",
+		"~/.claude/local/claude",
+		"home directory is unknown",
+	} {
+		if !strings.Contains(msg, w) {
+			t.Errorf("error does not contain %q:\n%s", w, msg)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/claudeconfig"
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
@@ -1878,11 +1879,30 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string) (string,
 	// exec makes the wrapper the pane's own process. Without it, /bin/sh does
 	// not exec the last command after an "export ...;" prefix, so the pane's
 	// PID is the shell's and pane reconciliation can never match it to the
-	// wrapper. With no prefix sh already execs a sole command, so exec changes
-	// nothing there.
-	resumeCmd := fmt.Sprintf("%sexec '%s' mission resume --run-wrapper %s", s.tmuxEnvPrefix(), agencBinpath, missionID)
+	// wrapper. The AGENC_CLAUDE_BIN export or unset (claudeBinEnvPrefix) means
+	// there is always such a prefix now.
+	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(), s.tmuxEnvPrefix(), agencBinpath, missionID)
 	if prompt != "" {
-		resumeCmd += fmt.Sprintf(" --prompt '%s'", strings.ReplaceAll(prompt, "'", "'\\''"))
+		resumeCmd += " --prompt " + shellSingleQuote(prompt)
 	}
 	return resumeCmd, nil
+}
+
+// claudeBinEnvPrefix makes the server's AGENC_CLAUDE_BIN the wrapper's, on
+// every backend and install. A pool window takes its environment from the
+// terminal backend (the user's tmux server or the Rex block), not from the
+// daemon, so without this the wrapper could resolve a different claude than
+// the server's own checks did: one the daemon never saw, or none at all when
+// the daemon has one. When the server has no value, an inherited one is
+// cleared for the same reason.
+func claudeBinEnvPrefix() string {
+	if v := os.Getenv(claudebin.EnvVar); v != "" {
+		return "export " + claudebin.EnvVar + "=" + shellSingleQuote(v) + "; "
+	}
+	return "unset " + claudebin.EnvVar + "; "
+}
+
+// shellSingleQuote single-quotes s for a POSIX shell.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

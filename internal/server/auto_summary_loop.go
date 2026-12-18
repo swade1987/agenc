@@ -45,10 +45,17 @@ func (s *Server) runAutoSummaryLoop(ctx context.Context) {
 // runAutoSummaryCycle is the production entrypoint: it scans sessions that need
 // an auto_summary and invokes the real Haiku summarizer.
 func (s *Server) runAutoSummaryCycle(ctx context.Context) {
+	s.runAutoSummaryCycleWith(ctx, s.productionSummarizer())
+}
+
+// productionSummarizer returns the real Haiku summarizer bound to the
+// claudeBinary in the server's config as it stands now. Called once per
+// cycle, so a config change applies from the next cycle.
+func (s *Server) productionSummarizer() summarizeFunc {
 	configuredClaudeBinary := s.getConfig().ClaudeBinary
-	s.runAutoSummaryCycleWith(ctx, func(ctx context.Context, agencDirpath, firstUserMessage string, maxWords int) (string, error) {
+	return func(ctx context.Context, agencDirpath, firstUserMessage string, maxWords int) (string, error) {
 		return generateSessionSummary(ctx, agencDirpath, configuredClaudeBinary, firstUserMessage, maxWords)
-	})
+	}
 }
 
 // runAutoSummaryCycleWith is the test-friendly inner cycle. It takes the

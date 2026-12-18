@@ -247,6 +247,7 @@ func TestTmuxEnvPrefix_ClaudeConfigDirAbsentWhenUnset(t *testing.T) {
 // process after an "export ...;" prefix, so pane reconciliation, which matches
 // the pane's PID against the wrapper's, never finds the wrapper.
 func TestBuildWrapperResumeCmd_ExecsTheWrapper(t *testing.T) {
+	t.Setenv("AGENC_CLAUDE_BIN", "")
 	agencBinpath, err := os.Executable()
 	if err != nil {
 		t.Fatalf("failed to resolve test binary: %v", err)
@@ -274,7 +275,7 @@ func TestBuildWrapperResumeCmd_ExecsTheWrapper(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			want := prefix + "exec '" + agencBinpath + "' mission resume --run-wrapper mission-id-123 --prompt 'exec me'"
+			want := "unset AGENC_CLAUDE_BIN; " + prefix + "exec '" + agencBinpath + "' mission resume --run-wrapper mission-id-123 --prompt 'exec me'"
 			if cmd != want {
 				t.Errorf("command mismatch\n got: %q\nwant: %q", cmd, want)
 			}

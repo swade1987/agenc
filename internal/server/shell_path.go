@@ -104,16 +104,16 @@ func (s *Server) startShellPATHResolution(ctx context.Context) {
 
 		// Report claude as a spawn would find it. Config is read here rather
 		// than through getConfig because the cache may not be loaded yet.
-		configuredClaudeBinary := ""
-		if cfg, _, err := config.ReadAgencConfig(s.agencDirpath); err == nil {
-			configuredClaudeBinary = cfg.ClaudeBinary
-		}
+		// A config that will not load is reported, not skipped: resolving
+		// without it could name a claude other than the one config names.
 		var claudePath string
-		if r, err := claudebin.Resolve(configuredClaudeBinary); err == nil {
-			claudePath = r.Path + " (from " + r.Source + ")"
-		} else {
+		if cfg, _, err := config.ReadAgencConfig(s.agencDirpath); err != nil {
+			claudePath = "unresolved: config unreadable: " + firstLine(err.Error())
+		} else if r, err := claudebin.Resolve(cfg.ClaudeBinary); err != nil {
 			// The first line says what is wrong; the rest is the remedy.
-			claudePath = "unresolved: " + strings.SplitN(err.Error(), "\n", 2)[0]
+			claudePath = "unresolved: " + firstLine(err.Error())
+		} else {
+			claudePath = r.Path + " (from " + r.Source + ")"
 		}
 		s.logger.Printf("Shell PATH: mode=%s shell=%s PATH=%s; claude=%s; set shellPathMode: off to keep the inherited PATH",
 			mode, shell, merged, claudePath)
@@ -132,4 +132,9 @@ func (s *Server) waitForShellPATH() {
 	case <-time.After(shellPATHWaitBound):
 		s.logger.Printf("Shell PATH: still resolving after %v; continuing with the current PATH", shellPATHWaitBound)
 	}
+}
+
+// firstLine returns s up to its first newline.
+func firstLine(s string) string {
+	return strings.SplitN(s, "\n", 2)[0]
 }

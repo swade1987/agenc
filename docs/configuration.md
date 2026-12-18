@@ -7,7 +7,7 @@ Environment Variables
 | Variable | Default | Description |
 |---|---|---|
 | `AGENC_DIRPATH` | `~/.agenc` | Root directory for all AgenC state (configurable) |
-| `AGENC_CLAUDE_BIN` | unset | Absolute path of the claude binary; outranks `claudeBinary` and PATH (see "Finding claude" below) |
+| `AGENC_CLAUDE_BIN` | unset | Absolute path of the claude binary; outranks `claudeBinary` and PATH. Missions use the server's value (see "Finding claude" below) |
 
 config.yml
 ----------
@@ -134,7 +134,7 @@ Finding claude
 
 Everything in AgenC that runs `claude` (starting a mission, titling sessions, `agenc token setup`) finds it the same way, trying in order:
 
-1. the `AGENC_CLAUDE_BIN` environment variable;
+1. the `AGENC_CLAUDE_BIN` environment variable. For missions and session titles this is the server's own value: the server passes it to every mission it starts, and clears it in a mission's window when the server has none, so setting it in one terminal does nothing until the server is restarted (`agenc server stop`) from that terminal. `agenc token setup` reads it from the shell you run it in;
 2. the `claudeBinary` key in `config.yml`;
 3. `claude` on the server's `PATH` (see "Shell PATH" above);
 4. the usual install locations: `~/.local/bin/claude`, `/opt/homebrew/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude`.
