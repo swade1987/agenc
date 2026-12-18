@@ -23,14 +23,15 @@ Stopping a mission ends its wrapper and Claude but keeps its folder, and archivi
 ```mermaid
 stateDiagram-v2
     direction TB
-    [*] --> Running : mission new
-    Running --> STOPPED : stop, idle timeout<br/>or Claude exits
-    STOPPED --> Running : attach
-    Running --> ARCHIVED : archive
+    [*] --> Live : mission new
+    Live --> STOPPED : stop, idle timeout<br/>or Claude exits
+    STOPPED --> Live : attach
+    Live --> ARCHIVED : archive
     STOPPED --> ARCHIVED : archive
-    ARCHIVED --> STOPPED : unarchive
-    ARCHIVED --> Running : attach
+    ARCHIVED --> Live : attach
 ```
+
+"Live" is not a status itself. It covers every status a running mission can show (`IDLE`, `BUSY`, `WAITING`, `QUOTA` or `RUNNING`), and the diagram under "Monitoring it" below breaks them down.
 
 Missions working together
 -------------------------
