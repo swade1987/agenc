@@ -86,8 +86,10 @@ func TestHelpTextFlagReferencesExist(t *testing.T) {
 // deliberately left alone.
 var handWrittenDocRelFilepaths = []string{
 	"../docs/configuration.md",
+	"../docs/contributing.md",
 	"../docs/getting-started.md",
 	"../docs/how-it-works.md",
+	"../docs/index.md",
 	"../docs/installation.md",
 	"../docs/rex.md",
 	"../docs/troubleshooting.md",
