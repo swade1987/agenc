@@ -552,7 +552,7 @@ func (s *Server) checkCreateMissionPreconditions(req CreateMissionRequest) error
 	// A mission whose wrapper cannot find claude is only a window that fails,
 	// and the create handler would hide that behind a 201, because it logs a
 	// failed spawn rather than returning it.
-	if err := s.preflightClaude(); err != nil {
+	if _, err := s.preflightClaude(); err != nil {
 		return newHTTPErrorf(http.StatusInternalServerError, "cannot start a mission: %s", err.Error())
 	}
 	return nil
@@ -1893,12 +1893,19 @@ func (s *Server) tmuxEnvPrefix() string {
 // This is the single source of truth for the resume command format, used by
 // spawnWrapper, ensureWrapperInPool, and reloadMissionInPlace.
 //
-// It first checks that claude resolves (preflightClaude), so no caller can
-// create or respawn a window whose wrapper is bound to fail. unattended adds
-// --unattended, which tells the wrapper nobody is watching: on a startup
-// failure it logs and exits instead of waiting for Enter.
+// It first resolves claude (preflightClaude), so no caller can create or
+// respawn a window whose wrapper is bound to fail, and then hands the wrapper
+// the exact path it resolved through AGENC_CLAUDE_BIN, which claudebin.Resolve
+// takes before any other source. The check and the run therefore agree by
+// construction: a pool window takes its environment from the terminal
+// backend, not from the daemon (a Rex block's PATH is built from the system
+// login PATH and the Rex server's PATH, never the AgenC server's), so letting
+// the wrapper resolve claude again could find a different binary or none.
+// unattended adds --unattended, which tells the wrapper nobody is watching: on
+// a startup failure it logs and exits instead of waiting for Enter.
 func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattended bool) (string, error) {
-	if err := s.preflightClaude(); err != nil {
+	claudePath, err := s.preflightClaude()
+	if err != nil {
 		return "", err
 	}
 	agencBinpath, err := os.Executable()
@@ -1908,9 +1915,8 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattend
 	// exec makes the wrapper the pane's own process. Without it, /bin/sh does
 	// not exec the last command after an "export ...;" prefix, so the pane's
 	// PID is the shell's and pane reconciliation can never match it to the
-	// wrapper. The AGENC_CLAUDE_BIN export (claudeBinEnvPrefix), empty when
-	// the server has none, means there is always such a prefix now.
-	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(), s.tmuxEnvPrefix(), agencBinpath, missionID)
+	// wrapper. The AGENC_CLAUDE_BIN export means there is always such a prefix.
+	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(claudePath), s.tmuxEnvPrefix(), agencBinpath, missionID)
 	if unattended {
 		resumeCmd += " --" + UnattendedFlagName
 	}
@@ -1928,35 +1934,28 @@ var resolveClaudeBinary = claudebin.Resolve
 // nobody watches its window. cmd registers the flag under this name.
 const UnattendedFlagName = "unattended"
 
-// preflightClaude checks that the claude binary resolves the way the wrapper
-// will resolve it: from the server's config claudeBinary and the server's
-// environment, which the wrapper inherits (its PATH from the terminal backend,
-// AGENC_CLAUDE_BIN through claudeBinEnvPrefix). It first waits for shell PATH
-// resolution, because that rewrites the server's PATH and a mission started in
-// the first seconds after a server start must not be judged, or run, with the
-// inherited one. The error is the resolver's, which names what was searched
-// and how to fix it.
-func (s *Server) preflightClaude() error {
+// preflightClaude resolves the claude binary from the server's config
+// claudeBinary and the server's own environment, and returns its absolute
+// path. buildWrapperResumeCmd hands that path to the wrapper, so what this
+// checks is what the wrapper runs. It first waits for shell PATH resolution,
+// because that rewrites the server's PATH and a mission started in the first
+// seconds after a server start must not be judged, or run, with the inherited
+// one. The error is the resolver's, which names what was searched and how to
+// fix it.
+func (s *Server) preflightClaude() (string, error) {
 	s.waitForShellPATH()
-	_, err := resolveClaudeBinary(s.getConfig().ClaudeBinary)
-	return err
+	res, err := resolveClaudeBinary(s.getConfig().ClaudeBinary)
+	if err != nil {
+		return "", err
+	}
+	return res.Path, nil
 }
 
-// claudeBinEnvPrefix makes the server's AGENC_CLAUDE_BIN the wrapper's, on
-// every backend and install. A pool window takes its environment from the
-// terminal backend (the user's tmux server or the Rex block), not from the
-// daemon, so without this the wrapper could resolve a different claude than
-// the server's own checks did: one the daemon never saw, or none at all when
-// the daemon has one. When the server has no value, an inherited one is
-// cleared for the same reason, by exporting it empty rather than with unset,
-// which fish lacks. Empty is as good as unset: claudebin.Resolve ignores an
-// empty value, and the wrapper's re-application of protected variables into
-// Claude's environment carries it through empty, where it is ignored again.
-func claudeBinEnvPrefix() string {
-	if v := os.Getenv(claudebin.EnvVar); v != "" {
-		return "export " + claudebin.EnvVar + "=" + shellSingleQuote(v) + "; "
-	}
-	return "export " + claudebin.EnvVar + "=; "
+// claudeBinEnvPrefix exports claudePath as the wrapper's AGENC_CLAUDE_BIN,
+// single-quoted for the shell. It replaces any value the terminal backend's
+// environment carries.
+func claudeBinEnvPrefix(claudePath string) string {
+	return "export " + claudebin.EnvVar + "=" + shellSingleQuote(claudePath) + "; "
 }
 
 // shellSingleQuote single-quotes s for a POSIX shell.

@@ -275,7 +275,7 @@ func TestBuildWrapperResumeCmd_ExecsTheWrapper(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			want := "export AGENC_CLAUDE_BIN=; " + prefix + "exec '" + agencBinpath + "' mission resume --run-wrapper mission-id-123 --prompt 'exec me'"
+			want := "export AGENC_CLAUDE_BIN='/stand-in/claude'; " + prefix + "exec '" + agencBinpath + "' mission resume --run-wrapper mission-id-123 --prompt 'exec me'"
 			if cmd != want {
 				t.Errorf("command mismatch\n got: %q\nwant: %q", cmd, want)
 			}
