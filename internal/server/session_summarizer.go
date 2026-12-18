@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
@@ -28,6 +30,10 @@ const (
 	// Responses longer than this are rejected — they indicate the model ignored
 	// the system prompt and produced a conversational response instead of a title.
 	summarizerMaxOutputLen = 120
+
+	// summarizerMaxStderrLen caps how much of claude's stderr goes into the
+	// error the auto-summary loop logs.
+	summarizerMaxStderrLen = 500
 )
 
 // generateSessionSummary calls Claude Haiku via the CLI to produce a short
@@ -81,8 +87,15 @@ func generateSessionSummary(ctx context.Context, agencDirpath string, configured
 		cmd.Env = append(os.Environ(), "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
 	}
 
+	// cmd.Stderr is left nil, so Output captures stderr into ExitError.Stderr.
 	output, err := cmd.Output()
 	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if stderr := summarizerStderr(exitErr.Stderr, oauthToken); stderr != "" {
+				return "", fmt.Errorf("claude CLI failed: %w: %s", err, stderr)
+			}
+		}
 		return "", fmt.Errorf("claude CLI failed: %w", err)
 	}
 
@@ -98,6 +111,26 @@ func generateSessionSummary(ctx context.Context, agencDirpath string, configured
 	}
 
 	return summary, nil
+}
+
+// summarizerStderr turns claude's stderr into text safe to log: the OAuth
+// token's value is redacted first, so capping cannot leave part of it behind,
+// then the text is trimmed and capped at summarizerMaxStderrLen bytes, cut on
+// a UTF-8 boundary.
+func summarizerStderr(stderr []byte, oauthToken string) string {
+	text := string(stderr)
+	if oauthToken != "" {
+		text = strings.ReplaceAll(text, oauthToken, "[REDACTED]")
+	}
+	text = strings.TrimSpace(text)
+	if len(text) <= summarizerMaxStderrLen {
+		return text
+	}
+	cut := summarizerMaxStderrLen
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "..."
 }
 
 // buildSummarizerSystemPrompt renders the system prompt used by the auto-

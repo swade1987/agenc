@@ -74,6 +74,12 @@ func (s *Server) runAutoSummaryCycleWith(ctx context.Context, summarize summariz
 	maxWords := s.getConfig().GetSessionTitleMaxWords()
 
 	for _, sess := range sessions {
+		// A session whose summarizer keeps failing waits out its backoff
+		// rather than being retried every cycle. See summary_backoff.go.
+		if !s.summaryBackoff.allow(sess.ID) {
+			continue
+		}
+
 		jsonlPath := s.resolveSessionJSONLPath(sess)
 		if jsonlPath == "" {
 			continue
@@ -108,8 +114,12 @@ func (s *Server) runAutoSummaryCycleWith(ctx context.Context, summarize summariz
 			// the summarizer succeeding, so a single Haiku failure caused
 			// permanent loss of the auto_summary.
 			s.logger.Printf("Auto-summary: failed to generate summary for session '%s': %v", database.ShortID(sess.ID), err)
+			if gaveUp := s.summaryBackoff.recordFailure(sess.ID); gaveUp {
+				s.logger.Printf("Auto-summary: giving up on session '%s' after %d consecutive failures; it will be retried after the server restarts", database.ShortID(sess.ID), summaryBackoffMaxFailures)
+			}
 			continue
 		}
+		s.summaryBackoff.recordSuccess(sess.ID)
 
 		if err := s.db.UpdateAutoSummaryAndOffset(sess.ID, summary, knownSize); err != nil {
 			s.logger.Printf("Auto-summary: failed to save summary for session '%s': %v", database.ShortID(sess.ID), err)

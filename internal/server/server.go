@@ -83,6 +83,11 @@ type Server struct {
 	lastRebaseAttemptsMu sync.Mutex
 	lastRebaseAttempts   map[string]rebaseAttempt
 
+	// summaryBackoff holds, per session, how long the auto-summarizer waits
+	// before retrying a session whose summary failed. Its zero value is ready
+	// to use. See summary_backoff.go.
+	summaryBackoff summaryBackoff
+
 	// stashInProgress is set while a stash push or pop is running.
 	// Mutating mission endpoints return 503 while this is true.
 	stashInProgress atomic.Bool
