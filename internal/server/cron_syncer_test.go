@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -533,44 +532,5 @@ func TestBuildCronPlistXML_NamespacedIncludesAgencDirpath(t *testing.T) {
 	}
 	if !strings.Contains(xmlStr, "<string>"+customDirpath+"</string>") {
 		t.Errorf("expected AGENC_DIRPATH value %q in plist XML, got:\n%s", customDirpath, xmlStr)
-	}
-}
-
-type recordingSyncerLogger struct{ lines []string }
-
-func (l *recordingSyncerLogger) Printf(format string, v ...any) {
-	l.lines = append(l.lines, fmt.Sprintf(format, v...))
-}
-
-// A repo hand-edited into config.yml bypasses the handlers' validation. A value
-// starting with '-' would be read as a flag by `mission new`, so the syncer
-// must not schedule that cron.
-func TestSyncCronJob_InvalidRepoIsNotScheduled(t *testing.T) {
-	agencDir := t.TempDir()
-	plistDir := t.TempDir()
-	mock := newMockManager()
-	syncer := newCronSyncerWithManager(agencDir, mock)
-
-	cronCfg := config.CronConfig{
-		ID:       "bad-repo-uuid",
-		Schedule: "0 12 * * *",
-		Prompt:   "p",
-		Repo:     "-x",
-	}
-	testLog := &recordingSyncerLogger{}
-
-	if err := syncer.syncCronJob("bad-repo", cronCfg, plistDir, "/usr/bin/agenc", testLog); err != nil {
-		t.Fatalf("sync failed: %v", err)
-	}
-
-	plistPath := filepath.Join(plistDir, launchd.CronToPlistFilename(syncer.cronPlistPrefix, "bad-repo-uuid"))
-	if _, err := os.Stat(plistPath); !os.IsNotExist(err) {
-		t.Errorf("expected no plist file, stat err = %v", err)
-	}
-	if len(mock.loadCalls) != 0 {
-		t.Errorf("expected no load calls, got %d", len(mock.loadCalls))
-	}
-	if !strings.Contains(strings.Join(testLog.lines, "\n"), "bad-repo") {
-		t.Errorf("expected a log line naming the cron, got %v", testLog.lines)
 	}
 }

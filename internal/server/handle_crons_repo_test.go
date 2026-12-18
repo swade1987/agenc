@@ -36,8 +36,8 @@ func assertBadRequest(t *testing.T, err error, wantInMessage string) {
 }
 
 func TestHandleCreateCron_RejectsInvalidRepo(t *testing.T) {
-	for _, repo := range []string{"-x", "--prompt=evil", "../evil"} {
-		t.Run(repo, func(t *testing.T) {
+	for _, repo := range []string{"owner/repo", "https://github.com/o/r", "-x", "github.com/-x/y", "../evil"} {
+		t.Run(strings.ReplaceAll(repo, "/", "_"), func(t *testing.T) {
 			srv := newCronRepoTestServer(t)
 			body := `{"name":"c","schedule":"0 9 * * *","prompt":"p","repo":"` + repo + `"}`
 			req := httptest.NewRequest("POST", "/crons", strings.NewReader(body))
@@ -48,8 +48,8 @@ func TestHandleCreateCron_RejectsInvalidRepo(t *testing.T) {
 }
 
 func TestHandleUpdateCron_RejectsInvalidRepo(t *testing.T) {
-	for _, repo := range []string{"-x", "--prompt=evil", "../evil"} {
-		t.Run(repo, func(t *testing.T) {
+	for _, repo := range []string{"owner/repo", "https://github.com/o/r", "-x", "github.com/-x/y", "../evil"} {
+		t.Run(strings.ReplaceAll(repo, "/", "_"), func(t *testing.T) {
 			srv := newCronRepoTestServer(t)
 			body := `{"repo":"` + repo + `"}`
 			req := httptest.NewRequest("PATCH", "/crons/c", strings.NewReader(body))
@@ -60,15 +60,10 @@ func TestHandleUpdateCron_RejectsInvalidRepo(t *testing.T) {
 	}
 }
 
-func TestValidateCronRepo(t *testing.T) {
-	for _, ok := range []string{"", "owner/repo", "github.com/owner/repo", "https://github.com/owner/repo"} {
-		if err := ValidateCronRepo(ok); err != nil {
-			t.Errorf("ValidateCronRepo(%q) = %v, want nil", ok, err)
-		}
-	}
-	for _, bad := range []string{"-x", "../evil"} {
-		if err := ValidateCronRepo(bad); err == nil {
-			t.Errorf("ValidateCronRepo(%q) = nil, want error", bad)
+func TestHandleCreateCron_AcceptsCanonicalRepo(t *testing.T) {
+	for _, repo := range []string{"", "github.com/owner/repo"} {
+		if err := config.ValidateCronRepo(repo); err != nil {
+			t.Errorf("config.ValidateCronRepo(%q) = %v, want nil", repo, err)
 		}
 	}
 }

@@ -1090,8 +1090,10 @@ run_test "config cron rm rejects missing cron" \
     "${agenc_test}" config cron rm nonexistent
 
 # A repo that starts with '-' would be read as a flag by the `mission new`
-# command line the cron builds (issue #97), so it is refused at creation.
-# A valid cron is added first so the ls checks inspect a populated table.
+# command line the cron builds (issue #97), so it is refused at creation. The
+# CLI rejects it while resolving the repo, before the request reaches the
+# server; the server-side check is covered by the Go handler tests. A valid
+# cron is added first so the ls checks inspect a populated table.
 run_test "config cron add accepts a blank-mission cron" \
     0 \
     "${agenc_test}" config cron add repo-ok-cron --schedule="0 9 * * *" --prompt="p"

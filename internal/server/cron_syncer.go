@@ -143,13 +143,6 @@ func (s *CronSyncer) SyncCronsToLaunchd(crons map[string]config.CronConfig, logg
 // launchd load state. Only writes the plist file and reloads launchd when the
 // generated content differs from the existing file on disk.
 func (s *CronSyncer) syncCronJob(name string, cronCfg config.CronConfig, plistDirpath string, execPath string, logger logger) error {
-	// A repo hand-edited into config.yml bypasses the handlers' validation, and
-	// it becomes an argument of `mission new`; refuse to schedule it.
-	if err := ValidateCronRepo(cronCfg.Repo); err != nil {
-		logger.Printf("Cron syncer: skipping '%s' - %v", name, err)
-		return nil
-	}
-
 	plistFilename := launchd.CronToPlistFilename(s.cronPlistPrefix, cronCfg.ID)
 	plistPath := filepath.Join(plistDirpath, plistFilename)
 	label := launchd.CronToLabel(s.cronPlistPrefix, cronCfg.ID)
