@@ -604,6 +604,11 @@ echo "--- 7b. Keybinding actions ---"
 # the pin the wrapper would find the other copy, the one
 # scripts/rex-private-smoke.sh puts on the Rex server's PATH, at a different
 # path. Nothing after this restarts the server, so neither setting is put back.
+# The fakebin copy announces itself, so the window shows which copy ran; the
+# copy on the Rex server's PATH prints the plain ready line. A process probe
+# cannot do this, because the stand-in may already have exited when it looks.
+sed 's/RAWCAT READY/RAWCAT READY PINNED/' "${script_dirpath}/testdata/rex-standin-claude" > "${standin_claude_filepath}"
+chmod +x "${standin_claude_filepath}"
 agenct config unset claudeBinary >/dev/null
 agenct config set shellPathMode off >/dev/null
 check_eq "claudeBinary is unset for the pin check" "$(agenct config get claudeBinary)" "unset"
@@ -625,16 +630,7 @@ capture() { rexc capture -b "${1}" --trim --unwrap 2>/dev/null; }
 stand_in_ready() { text_has "$(capture "${pane2}")" 'RAWCAT READY'; }
 wait_until 15 stand_in_ready
 check "the mission's block runs the stand-in claude" stand_in_ready
-wpid2="$(wrapper_pid "${mission2_id}")"
-wait_until 15 wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"
-check "the second wrapper runs the fakebin path the server pinned, not the Rex PATH copy" wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"
-if ! wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"; then
-    echo "  diag: wpid2='${wpid2}' want='${standin_claude_filepath}'"
-    echo "  diag: children of wpid2:"; ps -A -o pid= -o ppid= -o command= 2>/dev/null | awk -v p="${wpid2}" '$2 == p' | sed 's/^/    /'
-    echo "  diag: claude processes:"; ps -A -o pid= -o ppid= -o command= 2>/dev/null | awk '/claude/ && !/awk/' | sed 's/^/    /'
-    echo "  diag: server log tail:"; tail -n 15 _test-env/server/server.log 2>/dev/null | sed 's/^/    /'
-    echo "  diag: wrapper log tail:"; tail -n 15 "_test-env/missions/${mission2_id}/wrapper.log" 2>/dev/null | cut -c1-300 | sed 's/^/    /'
-fi
+check "the second mission runs the fakebin copy the server pinned, not the Rex PATH copy" text_has "$(capture "${pane2}")" 'RAWCAT READY PINNED'
 
 window_blocks() { rexc window inspect "${1}" --json 2>/dev/null | jq -r '.layers[].blocks[].block_id'; }
 floating_block() { rexc window inspect "${1}" --json 2>/dev/null | jq -r '.layers[] | select(.kind == "floating") | .blocks[].block_id'; }
