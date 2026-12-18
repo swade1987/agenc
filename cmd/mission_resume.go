@@ -20,9 +20,9 @@ var runWrapperFlag bool
 var resumePromptFlag string
 var unattendedFlag bool
 
-// cronMissionSource is the missions.source value of a cron-spawned mission
-// (the server's cron syncer and 'cron run' pass --source cron).
-const cronMissionSource = "cron"
+// unattendedFlagName is the server's name for the flag, which it emits in the
+// wrapper resume command, so the two cannot drift.
+const unattendedFlagName = server.UnattendedFlagName
 
 var missionResumeCmd = &cobra.Command{
 	Use:    resumeCmdStr + " [mission-id]",
@@ -79,7 +79,7 @@ func runWrapperDirectWith(missionID, initialPrompt string, unattended bool, run 
 		return nil
 	}
 	logWrapperFailure(missionID, err, stderr)
-	if unattended || source == cronMissionSource {
+	if unattended || source == server.CronMissionSource {
 		fmt.Fprintf(stderr, "\nWrapper failed: %v\n", err)
 		return err
 	}

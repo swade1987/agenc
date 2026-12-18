@@ -162,7 +162,6 @@ const (
 
 	// mission resume flags (internal)
 	runWrapperFlagName = "run-wrapper"
-	unattendedFlagName = "unattended"
 
 	// cron flags
 	headlessFlagName = "headless"

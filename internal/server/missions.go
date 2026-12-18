@@ -959,7 +959,7 @@ func (s *Server) spawnWrapper(missionRecord *database.Mission, req CreateMission
 	// Build the wrapper command for the pool window.
 	// --run-wrapper tells the resume command to run the wrapper directly
 	// in the current process rather than going through the attach flow.
-	unattended := req.Headless || req.Source == cronMissionSource
+	unattended := req.Headless || req.Source == CronMissionSource
 	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, req.Prompt, unattended)
 	if err != nil {
 		return false, err
@@ -1385,7 +1385,7 @@ func (s *Server) handleAttachMission(w http.ResponseWriter, r *http.Request) err
 	}
 
 	// Lazy start: ensure wrapper is running in the pool
-	if err := s.ensureWrapperInPool(missionRecord); err != nil {
+	if err := s.ensureWrapperInPool(missionRecord, false); err != nil {
 		return newHTTPErrorf(http.StatusInternalServerError, "failed to start wrapper: %s", err.Error())
 	}
 
@@ -1626,7 +1626,7 @@ func (s *Server) handlePaste(w http.ResponseWriter, r *http.Request) error {
 // ensureWrapperInPool checks if the mission's wrapper is running in the pool.
 // If not, it spawns a new wrapper in a pool window. This is the "lazy start"
 // mechanism — wrappers are only started when someone attaches.
-func (s *Server) ensureWrapperInPool(missionRecord *database.Mission) error {
+func (s *Server) ensureWrapperInPool(missionRecord *database.Mission, unattended bool) error {
 	// Check if the wrapper is already running
 	pidFilepath := config.GetMissionPIDFilepath(s.agencDirpath, missionRecord.ID)
 	pid, err := ReadPID(pidFilepath)
@@ -1645,9 +1645,10 @@ func (s *Server) ensureWrapperInPool(missionRecord *database.Mission) error {
 		return nil
 	}
 
-	// Wrapper not running — spawn it in the pool. Someone is attaching, so
-	// the window is attended.
-	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, "", false)
+	// Wrapper not running — spawn it in the pool. unattended is the caller's
+	// call: attach passes false (a person is attaching), stash restore passes
+	// true for a mission it will not show in any session.
+	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, "", unattended)
 	if err != nil {
 		return err
 	}
@@ -1837,10 +1838,14 @@ func (s *Server) handleRecordPrompt(w http.ResponseWriter, r *http.Request) erro
 // backend hands back a different pane ID, it is persisted so the mission stays
 // joined to its window.
 func (s *Server) reloadMissionInPlace(missionRecord *database.Mission, paneID string, prompt string) error {
-	// Whether the mission was started headless is not stored, so a reload
-	// cannot pass it on; the wrapper still treats a cron mission as
-	// unattended from its Source.
-	resumeCommand, err := s.buildWrapperResumeCmd(missionRecord.ID, prompt, false)
+	// A reload has no person behind it, and whether the mission was started
+	// headless is not stored, so what decides is whether anyone can see the
+	// pane: one that no user session shows is unattended. If the backend
+	// cannot say, linkedPaneSessions is empty and the pane counts as
+	// unattended too, which costs only the pause; the error still reaches
+	// wrapper.log.
+	unattended := len(s.linkedPaneSessions()[paneID]) == 0
+	resumeCommand, err := s.buildWrapperResumeCmd(missionRecord.ID, prompt, unattended)
 	if err != nil {
 		return err
 	}
@@ -1907,7 +1912,7 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattend
 	// there is always such a prefix now.
 	resumeCmd := fmt.Sprintf("%s%sexec '%s' mission resume --run-wrapper %s", claudeBinEnvPrefix(), s.tmuxEnvPrefix(), agencBinpath, missionID)
 	if unattended {
-		resumeCmd += " --unattended"
+		resumeCmd += " --" + UnattendedFlagName
 	}
 	if prompt != "" {
 		resumeCmd += " --prompt " + shellSingleQuote(prompt)
@@ -1918,6 +1923,10 @@ func (s *Server) buildWrapperResumeCmd(missionID string, prompt string, unattend
 // resolveClaudeBinary is claudebin.Resolve, a variable so this package's
 // tests do not depend on whether claude is installed where they run.
 var resolveClaudeBinary = claudebin.Resolve
+
+// UnattendedFlagName is the 'mission resume' flag that tells the wrapper
+// nobody watches its window. cmd registers the flag under this name.
+const UnattendedFlagName = "unattended"
 
 // preflightClaude checks that the claude binary resolves the way the wrapper
 // will resolve it: from the server's config claudeBinary and the server's

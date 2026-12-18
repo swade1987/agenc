@@ -111,7 +111,7 @@ func TestAttachLazyStartFailsWhenClaudeDoesNotResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = srv.ensureWrapperInPool(m)
+	err = srv.ensureWrapperInPool(m, false)
 	if err == nil || !strings.Contains(err.Error(), `claudeBinary in config.yml is "/nonexistent/claude"`) {
 		t.Fatalf("expected the resolver's error, got %v", err)
 	}
@@ -161,10 +161,99 @@ func TestSpawnWrapperMarksUnattendedMissions(t *testing.T) {
 			if _, err := srv.spawnWrapper(m, tc.req); err != nil {
 				t.Fatal(err)
 			}
-			got := strings.Contains(fake.Commands[*m.TmuxPane], " --unattended")
+			got := strings.Contains(fake.Commands[*m.TmuxPane], " --"+UnattendedFlagName)
 			if got != tc.want {
 				t.Errorf("--unattended in %q = %v, want %v", fake.Commands[*m.TmuxPane], got, tc.want)
 			}
 		})
+	}
+}
+
+// A reload or stash restore has no person behind it, so whether anyone can
+// see the window decides: a pane only the pool holds is unattended.
+func TestReloadMarksAPoolOnlyPaneUnattended(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		shown bool
+		want  bool
+	}{
+		{"pool only", false, true},
+		{"shown in a user session", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIdleTimeoutTestServer(t)
+			fake := terminal.NewFake()
+			srv.terminal = fake
+			m, err := srv.db.CreateMission("", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			paneID, err := fake.CreatePoolWindow(m.ShortID, "old")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.shown {
+				if err := fake.ShowWindow(paneID, "cockpit", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := srv.reloadMissionInPlace(m, paneID, ""); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Contains(fake.Commands[paneID], " --"+UnattendedFlagName)
+			if got != tc.want {
+				t.Errorf("--unattended in %q = %v, want %v", fake.Commands[paneID], got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStashRestoreMarksAMissionWithNoSessionsUnattended(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		sessions []string
+		want     bool
+	}{
+		{"no linked sessions", nil, true},
+		{"linked into a session", []string{"cockpit"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newIdleTimeoutTestServer(t)
+			fake := terminal.NewFake()
+			srv.terminal = fake
+			m, err := srv.db.CreateMission("", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !srv.restoreSingleMission(StashMission{MissionID: m.ID, LinkedSessions: tc.sessions}) {
+				t.Fatal("restore failed")
+			}
+			after, err := srv.db.GetMission(m.ID)
+			if err != nil || after == nil || after.TmuxPane == nil {
+				t.Fatalf("no pane after restore (err %v)", err)
+			}
+			got := strings.Contains(fake.Commands[*after.TmuxPane], " --"+UnattendedFlagName)
+			if got != tc.want {
+				t.Errorf("--unattended in %q = %v, want %v", fake.Commands[*after.TmuxPane], got, tc.want)
+			}
+		})
+	}
+}
+
+// Attach stays attended: a person is attaching.
+func TestAttachLazyStartIsAttended(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	m, err := srv.db.CreateMission("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ensureWrapperInPool(m, false); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := srv.db.GetMission(m.ID)
+	if strings.Contains(fake.Commands[*after.TmuxPane], "--"+UnattendedFlagName) {
+		t.Errorf("attach marked unattended: %q", fake.Commands[*after.TmuxPane])
 	}
 }

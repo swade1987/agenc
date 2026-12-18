@@ -38,6 +38,10 @@ total=0
 # sets E2E_FAIL_ON_ENVIRONMENT_SKIP=1 to fail on them, because a green run that
 # quietly skipped them would report coverage it does not have.
 #
+# The suite needs claude installed: mission new fails with an error when the
+# server cannot resolve claude, so without it every mission create fails
+# rather than surfacing as no-claude-process skips.
+#
 # The checks that cannot run in CI, or anywhere else this suite runs, are the
 # needs-claude-conversation ones, each pinned by unit tests instead:
 #   - "search-fzf orders results newest-first": needs indexed session content
@@ -54,7 +58,7 @@ SKIP_CLASSES="${SKIP_CLASS_NEEDS_CONVERSATION} ${SKIP_CLASS_NO_CLAUDE} ${SKIP_CL
 describe_skip_class() {
     case "${1}" in
         "${SKIP_CLASS_NEEDS_CONVERSATION}") echo "needs an authenticated Claude conversation to populate its rows; no environment this suite runs in has one, with or without credentials" ;;
-        "${SKIP_CLASS_NO_CLAUDE}") echo "no Claude process appeared for the mission: the claude binary is missing, or the spawn failed" ;;
+        "${SKIP_CLASS_NO_CLAUDE}") echo "no Claude process appeared for the mission although the server found claude (the spawn or Claude itself failed), or a check that runs claude directly found none on PATH" ;;
         "${SKIP_CLASS_NO_WRAPPER_STATE}") echo "the wrapper reported no state over its socket: the socket path exceeds the macOS 104-byte limit (KEV-72)" ;;
         "${SKIP_CLASS_FIXTURE_MISSING}") echo "an earlier step that builds this check's fixture (a mission, its tmux pane, the server PID file, a process environment) failed" ;;
         *) echo "unknown skip class '${1}'" ;;
