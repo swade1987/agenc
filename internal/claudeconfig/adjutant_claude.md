@@ -308,10 +308,10 @@ The server looks in this order: the `AGENC_CLAUDE_BIN` environment variable, the
 
 Choose the fix from the source doctor reports, because a higher source hides every lower one:
 
-- **Source is `AGENC_CLAUDE_BIN`:** the variable comes from the server's own environment when it started, and the server hands it to every mission it starts. Nothing lower in the order, `claudeBinary` included, has any effect while it is set. Fix it by having the user remove or correct it wherever they set it, then restart the server from their own terminal with `agenc server restart`. A restart from your Bash shell carries your environment, not theirs. A mission's `--env` refuses this variable.
+- **Source is `env` (the `AGENC_CLAUDE_BIN` variable):** the variable comes from the server's own environment when it started, and the server hands it to every mission it starts. Nothing lower in the order, `claudeBinary` included, has any effect while it is set. Fix it by having the user remove or correct it wherever they set it, then restart the server from their own terminal with `agenc server restart`. A restart from your Bash shell carries your environment, not theirs. A mission's `--env` refuses this variable.
 - **Any other source, or nothing found:** pin the path with `agenc config set claudeBinary <absolute path>` (a leading `~/` is expanded). Suggest this first: the server picks up config changes without a restart, and new or reloaded (`agenc mission reload`) missions use the new path. The alternative is fixing the server's `PATH`. Doctor shows where that `PATH` came from (`shellPathMode` and `PATH source`), and it takes effect only after `agenc server restart`.
 
-`agenc doctor` never starts the server, so after a restart run another command first, or read its "not reachable" line as the server still being down, not as a failed fix.
+`agenc doctor` never starts the server. `agenc server restart` waits until the server is back, but after `agenc server stop` run another command first, or read doctor's "not reachable" line as the server still being down, not as a failed fix.
 
 Sandbox Rules
 -------------
