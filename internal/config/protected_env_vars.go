@@ -127,8 +127,9 @@ const ClaudeConfigDirEnvVar = "CLAUDE_CONFIG_DIR"
 // every other way of finding claude, so it chooses which binary AgenC itself
 // runs wherever it is read (the wrapper, the server, `agenc token setup`).
 // AgenC sets it only in the wrapper's start command, to the path the server
-// resolved; the drop keeps a mission's `--env` from naming the binary that
-// later AgenC commands run.
+// resolved, and the wrapper unsets it on start, so Claude's environment never
+// carries AgenC's value; the drop keeps a mission's `--env` from naming the
+// binary that later AgenC commands run.
 //
 // DELIBERATELY NOT INCLUDED. Each of these can be set through `--env`, and the
 // line is "AgenC sets it" rather than "AgenC depends on it" — the former is a

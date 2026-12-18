@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/odyssey/agenc/internal/claudebin"
 )
 
 // TestBuildClaudeCmdUsesConfiguredClaudeBinary pins that BuildClaudeCmd runs
@@ -18,7 +20,7 @@ func TestBuildClaudeCmdUsesConfiguredClaudeBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd, err := BuildClaudeCmd(t.TempDir(), "test-mission-uuid", t.TempDir(), nil, nil, nil, configured)
+	cmd, err := BuildClaudeCmd(t.TempDir(), "test-mission-uuid", t.TempDir(), nil, nil, nil, claudebin.Lookup{Configured: configured})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd: %v", err)
 	}
@@ -34,7 +36,7 @@ func TestBuildClaudeCmdReportsABadConfiguredClaudeBinary(t *testing.T) {
 	withFakeClaudeOnPath(t)
 	missing := filepath.Join(t.TempDir(), "nope", "claude")
 
-	_, err := BuildClaudeCmd(t.TempDir(), "test-mission-uuid", t.TempDir(), nil, nil, nil, missing)
+	_, err := BuildClaudeCmd(t.TempDir(), "test-mission-uuid", t.TempDir(), nil, nil, nil, claudebin.Lookup{Configured: missing})
 	if err == nil {
 		t.Fatal("BuildClaudeCmd succeeded, want an error")
 	}

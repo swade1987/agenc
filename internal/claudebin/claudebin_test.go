@@ -349,3 +349,53 @@ func TestResolveNotFoundWithUnknownHomeNamesWhatWasAndWasNotTried(t *testing.T) 
 		}
 	}
 }
+
+// A pinned path outranks the environment and config, and is checked like any
+// explicit setting: absolute, existing, executable, never falling through.
+func TestLookupPinnedWins(t *testing.T) {
+	home := isolate(t)
+	pinned := writeExe(t, filepath.Join(home, "pinned", "claude"))
+	t.Setenv(EnvVar, writeExe(t, filepath.Join(home, "env", "claude")))
+	configured := writeExe(t, filepath.Join(home, "config", "claude"))
+
+	got, err := Lookup{Pinned: pinned, Configured: configured}.Resolve()
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if want := (Result{Path: pinned, Source: SourcePinned}); got != want {
+		t.Errorf("Resolve = %+v, want %+v", got, want)
+	}
+}
+
+// A pinned path that has gone says so, naming the server's pin rather than a
+// variable or config key the user never set.
+func TestLookupPinnedMissingNamesThePin(t *testing.T) {
+	home := isolate(t)
+	writeExe(t, filepath.Join(home, ".local", "bin", "claude"))
+	missing := filepath.Join(home, "gone", "claude")
+
+	_, err := Lookup{Pinned: missing}.Resolve()
+	if err == nil {
+		t.Fatal("Resolve succeeded, want an error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "AgenC server") || !strings.Contains(msg, missing) {
+		t.Errorf("error does not name the server's pin and %q: %v", missing, msg)
+	}
+	if strings.Contains(msg, "claudeBinary in config.yml") || strings.Contains(msg, "the "+EnvVar+" environment variable") {
+		t.Errorf("error blames a source the user did not set: %v", msg)
+	}
+}
+
+// Without a pin, Lookup is Resolve(Configured).
+func TestLookupUnpinnedIsResolve(t *testing.T) {
+	home := isolate(t)
+	configured := writeExe(t, filepath.Join(home, "config", "claude"))
+	got, err := Lookup{Configured: configured}.Resolve()
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	if want := (Result{Path: configured, Source: SourceConfig}); got != want {
+		t.Errorf("Resolve = %+v, want %+v", got, want)
+	}
+}

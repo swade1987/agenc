@@ -37,7 +37,28 @@ const (
 	SourceConfig   = "config"
 	SourcePATH     = "PATH"
 	SourceFallback = "fallback"
+	// SourcePinned is a path the AgenC server resolved and pinned for a
+	// mission's wrapper (see Lookup).
+	SourcePinned = "pinned"
 )
+
+// Lookup is what a mission's wrapper resolves claude from. Pinned is the
+// absolute path the AgenC server resolved before starting the wrapper, handed
+// over in EnvVar and taken out of the environment by the wrapper so it never
+// reaches Claude or anything Claude runs. Configured is config's claudeBinary.
+type Lookup struct {
+	Pinned     string
+	Configured string
+}
+
+// Resolve runs the pinned path when there is one, checked like any explicit
+// setting and never falling through, and otherwise Resolve(l.Configured).
+func (l Lookup) Resolve() (Result, error) {
+	if l.Pinned != "" {
+		return checkOverride(l.Pinned, SourcePinned, "the claude path the AgenC server resolved for this mission")
+	}
+	return Resolve(l.Configured)
+}
 
 // Result is where claude was found and which source found it.
 type Result struct {

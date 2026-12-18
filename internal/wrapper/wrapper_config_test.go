@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 )
 
@@ -62,8 +63,8 @@ func TestNewWrapperCarriesConfiguredClaudeBinary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewWrapper failed: %v", err)
 	}
-	if w.configuredClaudeBinary != "/opt/claude/bin/claude" {
-		t.Fatalf("configuredClaudeBinary = %q, want %q", w.configuredClaudeBinary, "/opt/claude/bin/claude")
+	if w.claude.Configured != "/opt/claude/bin/claude" {
+		t.Fatalf("claude.Configured = %q, want %q", w.claude.Configured, "/opt/claude/bin/claude")
 	}
 }
 
@@ -89,5 +90,46 @@ func TestBuildHeadlessClaudeCmdRunsConfiguredClaudeBinary(t *testing.T) {
 	}
 	if cmd.Path != standIn {
 		t.Errorf("cmd.Path = %q, want %q", cmd.Path, standIn)
+	}
+}
+
+// The server pins the claude it checked in AGENC_CLAUDE_BIN. The wrapper takes
+// the pin for itself and clears it, so it never reaches Claude's environment,
+// the agenc commands Claude runs, or a server one of them starts.
+func TestNewWrapperTakesTheServerPinAndKeepsItPrivate(t *testing.T) {
+	t.Setenv("PATH", "")
+	dir := t.TempDir()
+	pinned := filepath.Join(dir, "pinned", "claude")
+	configured := filepath.Join(dir, "configured", "claude")
+	for _, p := range []string{pinned, configured} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv(claudebin.EnvVar, pinned)
+	agencDirpath := t.TempDir()
+	writeWrapperTestConfig(t, agencDirpath, "claudeBinary: "+configured+"\n")
+
+	w, err := NewWrapper(agencDirpath, "test-mission-uuid", "", "", nil, nil)
+	if err != nil {
+		t.Fatalf("NewWrapper failed: %v", err)
+	}
+	if v, ok := os.LookupEnv(claudebin.EnvVar); ok {
+		t.Errorf("%s still set to %q after the wrapper took it", claudebin.EnvVar, v)
+	}
+	cmd, err := w.buildHeadlessClaudeCmd(false)
+	if err != nil {
+		t.Fatalf("buildHeadlessClaudeCmd: %v", err)
+	}
+	if cmd.Path != pinned {
+		t.Errorf("cmd.Path = %q, want the pinned %q", cmd.Path, pinned)
+	}
+	for _, kv := range cmd.Env {
+		if strings.HasPrefix(kv, claudebin.EnvVar+"=") {
+			t.Errorf("Claude's environment carries %q", kv)
+		}
 	}
 }

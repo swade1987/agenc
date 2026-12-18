@@ -141,7 +141,7 @@ Everything in AgenC that runs `claude` (starting a mission, titling sessions, `a
 
 An explicit setting (1 or 2) must be an absolute path; a leading `~/` is expanded. If it is relative, missing or not executable, AgenC reports that and stops: it does not fall back to `PATH`, because a binary you named that is not there is a mistake you want to hear about. An empty value counts as unset.
 
-For a mission, the server resolves claude this way before it opens the mission's window and passes the exact path it found to the mission as `AGENC_CLAUDE_BIN`, so a mission runs the claude the server checked, whatever `PATH` the window itself has (a tmux or Rex window does not take its environment from the server).
+For a mission, the server resolves claude this way before it opens the mission's window and passes the exact path it found to the mission's wrapper, so a mission runs the claude the server checked, whatever `PATH` the window itself has (a tmux or Rex window does not take its environment from the server). The wrapper keeps that path to itself: Claude, and any `agenc` command run inside the mission, never sees it in `AGENC_CLAUDE_BIN`, so a server restarted from inside a mission does not inherit it as an override.
 
 Nothing is cached. Each use looks again, so reinstalling or updating claude needs no restart. A running mission reads `claudeBinary` when it starts or is reloaded.
 

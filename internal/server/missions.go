@@ -1895,9 +1895,9 @@ func (s *Server) tmuxEnvPrefix() string {
 //
 // It first resolves claude (preflightClaude), so no caller can create or
 // respawn a window whose wrapper is bound to fail, and then hands the wrapper
-// the exact path it resolved through AGENC_CLAUDE_BIN, which claudebin.Resolve
-// takes before any other source. The check and the run therefore agree by
-// construction: a pool window takes its environment from the terminal
+// the exact path it resolved through AGENC_CLAUDE_BIN, which the wrapper takes
+// as its pin and unsets, so the pin stays private to the wrapper. The check
+// and the run therefore agree by construction: a pool window takes its environment from the terminal
 // backend, not from the daemon (a Rex block's PATH is built from the system
 // login PATH and the Rex server's PATH, never the AgenC server's), so letting
 // the wrapper resolve claude again could find a different binary or none.

@@ -82,9 +82,9 @@ func CreateMissionDir(logger *log.Logger, agencDirpath string, missionID string,
 // replace AgenC's hooks, prime hook, repo-library guard, agent-dir allow and
 // server-socket allowlist wholesale while the mission went on looking healthy.
 //
-// configuredClaudeBinary is the claudeBinary value from config.yml ("" when
-// unset); internal/claudebin resolves the binary from it, the
-// AGENC_CLAUDE_BIN override, PATH and the known install locations.
+// claude says where to find the binary: the path the server pinned for this
+// mission, else config's claudeBinary, the AGENC_CLAUDE_BIN override, PATH and
+// the known install locations (internal/claudebin).
 func BuildClaudeCmd(
 	agencDirpath string,
 	missionID string,
@@ -92,7 +92,7 @@ func BuildClaudeCmd(
 	extraClaudeArgs []string,
 	claudeArgs []string,
 	missionEnv map[string]string,
-	configuredClaudeBinary string,
+	claude claudebin.Lookup,
 ) (*exec.Cmd, error) {
 	// Deliver AgenC's operational overlay (hooks, prime, guard, allow/deny,
 	// server socket) via --settings so it applies to every spawn shape
@@ -105,7 +105,7 @@ func BuildClaudeCmd(
 	fullArgs = append(fullArgs, claudeArgs...)
 	claudeArgs = fullArgs
 
-	resolved, err := claudebin.Resolve(configuredClaudeBinary)
+	resolved, err := claude.Resolve()
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "cannot start claude")
 	}
@@ -222,9 +222,10 @@ func callerOwnedEnvAssignments(missionEnv map[string]string) []string {
 // own variables. One that is absent is skipped rather than emitted empty: an
 // empty assignment is not the same as an unset variable, and a hook testing
 // "${AGENC_MISSION_SOURCE:-}" would read the two differently.
-// AGENC_CLAUDE_BIN is always present in a wrapper the server starts: the
-// server exports the absolute claude path its preflight resolved, so Claude's
-// environment carries the same binary the wrapper runs.
+// AGENC_CLAUDE_BIN is normally absent by the time this runs: the server pins
+// the claude path it resolved in the wrapper's start command, and the wrapper
+// takes that pin and unsets it (wrapper.NewWrapper), so it is skipped here and
+// never reaches Claude or the agenc commands Claude runs.
 //
 // The OAuth token is deliberately not here. It is read from disk rather than
 // from the environment and only when a token file exists, so BuildClaudeCmd
@@ -281,10 +282,10 @@ func buildNewConversationArgs(initialPrompt string) []string {
 // initialPrompt is non-empty, it is passed as a positional argument to pre-fill
 // the first message. Returns the running command. The caller is responsible for
 // calling cmd.Wait().
-func SpawnClaudeWithPrompt(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, initialPrompt string, missionEnv map[string]string, configuredClaudeBinary string) (*exec.Cmd, error) {
+func SpawnClaudeWithPrompt(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, initialPrompt string, missionEnv map[string]string, claude claudebin.Lookup) (*exec.Cmd, error) {
 	args := buildNewConversationArgs(initialPrompt)
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, configuredClaudeBinary)
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, claude)
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "failed to build claude command")
 	}
@@ -326,10 +327,10 @@ func buildResumeArgs(sessionID string, initialPrompt string) []string {
 // argument so claude submits it as the first message after resuming.
 // Returns the running command. The caller is responsible for calling
 // cmd.Wait().
-func SpawnClaudeResumeWithSession(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, sessionID string, initialPrompt string, missionEnv map[string]string, configuredClaudeBinary string) (*exec.Cmd, error) {
+func SpawnClaudeResumeWithSession(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, sessionID string, initialPrompt string, missionEnv map[string]string, claude claudebin.Lookup) (*exec.Cmd, error) {
 	args := buildResumeArgs(sessionID, initialPrompt)
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, configuredClaudeBinary)
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, claude)
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "failed to build claude resume command")
 	}

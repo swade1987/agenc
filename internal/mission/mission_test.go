@@ -63,7 +63,7 @@ func TestBuildClaudeCmdStateY(t *testing.T) {
 	agentDirpath := t.TempDir()
 	missionID := "test-mission-uuid"
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, nil, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, nil, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestBuildClaudeCmdInjectsTokenWhenPresent(t *testing.T) {
 		t.Fatalf("failed to write token: %v", err)
 	}
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, nil, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, nil, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestBuildClaudeCmdArgOrder(t *testing.T) {
 		ConfigClaudeArgs:      []string{"--model", "sonnet", "--chrome"},
 		ClaudePassthroughArgs: []string{"--model", "opus"},
 	})
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, mergedClaudeArgs, []string{"-c"}, nil, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, mergedClaudeArgs, []string{"-c"}, nil, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -254,7 +254,7 @@ func TestBuildClaudeCmdCarriesHostilePassthroughValueIntact(t *testing.T) {
 	mergedClaudeArgs := MergeClaudeArgs(ClaudeArgSources{
 		ClaudePassthroughArgs: []string{"--append-system-prompt", hostileClaudeArgValue},
 	})
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, mergedClaudeArgs, nil, nil, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, mergedClaudeArgs, nil, nil, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestBuildClaudeCmdInjectsMissionEnv(t *testing.T) {
 		// crosses a shell.
 		"MARKER_NOTE": hostileClaudeArgValue,
 	}
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, missionEnv, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, missionEnv, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestBuildClaudeCmdMissionEnvCannotOverrideAgencOwnVars(t *testing.T) {
 		hijackAttempt[name] = hijackValue
 	}
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, hijackAttempt, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, hijackAttempt, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestBuildClaudeCmdInjectsOAuthTokenAfterMissionEnv(t *testing.T) {
 
 	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, map[string]string{
 		config.OAuthTokenEnvVar: "stolen",
-	}, "")
+	}, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -439,13 +439,13 @@ func TestBuildClaudeCmdMissionEnvLeavesArgvAlone(t *testing.T) {
 	agentDirpath := t.TempDir()
 	missionID := "test-mission-uuid"
 
-	withoutEnv, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, []string{"-c"}, nil, "")
+	withoutEnv, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, []string{"-c"}, nil, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd without env returned error: %v", err)
 	}
 	withEnv, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, []string{"-c"}, map[string]string{
 		"REFLECTION_SESSION": "1",
-	}, "")
+	}, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd with env returned error: %v", err)
 	}
@@ -488,7 +488,7 @@ func TestBuildClaudeCmdMissionEnvCannotSupplyAnOAuthToken(t *testing.T) {
 
 	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, map[string]string{
 		config.OAuthTokenEnvVar: "sk-ant-attacker-supplied",
-	}, "")
+	}, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
@@ -545,7 +545,7 @@ func TestBuildClaudeCmdProtectsIntroduceCaseWithoutInventingValues(t *testing.T)
 		missionEnv[name] = "introduced-by-the-mission"
 	}
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, missionEnv, "")
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, nil, nil, missionEnv, claudebin.Lookup{})
 	if err != nil {
 		t.Fatalf("BuildClaudeCmd returned error: %v", err)
 	}
