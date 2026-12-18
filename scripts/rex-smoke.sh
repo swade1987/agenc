@@ -669,6 +669,9 @@ layer_step() {
     if has_floating "${window2}"; then rexc block close "${layer}" >/dev/null 2>&1; fi
 }
 layer_step showNotifications 'Notification Center >'
+# switchMission is native now (#92), so this reaches the fzf layer only
+# because rex.ui.pick answers unsupported or no_client: true on this private
+# smoke server, which has no app connected to show the picker.
 layer_step switchMission 'Search missions:'
 layer_step renameSession 'New title'
 
@@ -698,6 +701,9 @@ attach_session="$(printf '%s' "${attach_out}" | jq -r '.session_id // empty' 2>/
 check_ne "rex attach-mission printed a window_id" "${attach_window}" ""
 check_eq_nonempty "the attach reported the caller session" "${attach_session}" "${caller_id}"
 check_eq_nonempty "the attach reported the mission's own window" "${attach_window}" "$(block_window "${pane2}")"
+# rex window move keeps a window's ID, so the attach reports the same window
+# the mission had before 7b's detach.
+check_eq_nonempty "the attached window keeps its ID across detach and attach" "${attach_window}" "${window2}"
 check_eq_nonempty "the attached window is listed in the caller session" "$(rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r --arg w "${attach_window}" '.windows[] | select(.window_id == $w) | .window_id')" "${attach_window}"
 
 # From a block with no mission, a mission key fails and says why.

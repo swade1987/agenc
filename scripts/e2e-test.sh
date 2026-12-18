@@ -745,12 +745,8 @@ run_test "rex create-mission rejects an empty github ref" \
     1 \
     "${agenc_test}" rex create-mission -- "github:"
 
-# Attach Mission's two hidden commands (#92). A search that finds nothing is
-# an empty native list, which the generated Lua turns into "No missions match
-# <text>."; the flag goes before "--", as the Lua's argv puts it.
-run_test_output_contains "rex attach-mission-items: a search with no hits is empty" \
-    '^\{"native":true,"items":\[\]\}$' \
-    "${agenc_test}" rex attach-mission-items --block "${rex_no_block}" --session e2e --query=zz-e2e-no-mission-matches-this --
+# Attach Mission's two hidden commands (#92). Their search checks run in the
+# ANSI section, where missions exist for a query to filter out.
 
 # A failed attach prints the server's reason as one plain line on stderr and
 # nothing on stdout, since the Lua reads stdout as the tab to switch to.
@@ -3845,6 +3841,29 @@ run_test_output_has_no_ansi "rex new-mission-items emits no ANSI" \
 run_test_output_has_no_ansi "rex attach-mission-items emits no ANSI" \
     '"subtitle":"[^"]*stacktrace[^"]*","detail":"[A-Z]+ · [0-9a-f]{8}"' \
     "${agenc_test}" rex attach-mission-items --
+
+# --query filters: a search for one mission's short ID lists it and leaves
+# out another mission, and a search that finds nothing is an empty native
+# list, which the generated Lua turns into "No missions match <text>.". Both
+# missions exist here, so a --query that filtered nothing would list both and
+# fail. The flag goes before "--", as the Lua's argv puts it.
+if [ -n "${model_short_id}" ] && [ -n "${default_model_short_id}" ]; then
+    run_test_output_contains "rex attach-mission-items --query lists the match" \
+        "\"detail\":\"[A-Z]+ · ${model_short_id}\"" \
+        "${agenc_test}" rex attach-mission-items --query="${model_short_id}" --
+    run_test_output_lacks "rex attach-mission-items --query leaves out others" \
+        "${default_model_short_id}" \
+        "${agenc_test}" rex attach-mission-items --query="${model_short_id}" --
+else
+    for attach_query_check in "rex attach-mission-items --query lists the match" "rex attach-mission-items --query leaves out others"; do
+        total=$((total + 1))
+        printf "  %-50s " "${attach_query_check}..."
+        record_skip "${SKIP_CLASS_FIXTURE_MISSING}" "no mission short IDs available"
+    done
+fi
+run_test_output_contains "rex attach-mission-items: a search with no hits is empty" \
+    '^\{"native":true,"items":\[\]\}$' \
+    "${agenc_test}" rex attach-mission-items --query=zz-e2e-no-mission-matches-this --
 
 if [ -n "${model_short_id}" ]; then
     run_test_output_has_no_ansi "rex attach-mission-items --query emits no ANSI" \
