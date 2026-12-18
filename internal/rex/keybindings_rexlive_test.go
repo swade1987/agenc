@@ -71,6 +71,13 @@ esac
 // the queued client actions, the stub's call log and what the action raised.
 func runAgencLuaAction(t *testing.T, ctx, args, pickReturns string) (queued []map[string]string, calls []string, raised string) {
 	t.Helper()
+	return runAgencLuaActionInput(t, ctx, args, pickReturns, `"o/r"`)
+}
+
+// runAgencLuaActionInput is runAgencLuaAction with the Lua expression that
+// the rex.ui.input stub returns.
+func runAgencLuaActionInput(t *testing.T, ctx, args, pickReturns, inputReturns string) (queued []map[string]string, calls []string, raised string) {
+	t.Helper()
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("rex not installed")
 	}
@@ -87,7 +94,7 @@ local rex = setmetatable({
   action = function(t) actions[t.name] = t end,
   bind = function() end,
   client = {queue = function(name, a) queued[#queued + 1] = {name = name, session_id = a.session_id, window_id = a.window_id} end},
-  ui = {pick = function() return ` + pickReturns + ` end, input = function() return "o/r" end},
+  ui = {pick = function() return ` + pickReturns + ` end, input = function() return ` + inputReturns + ` end},
 }, {__index = real})
 ` + lua + `
 local ok, err = pcall(actions["agenc_run"].run, ` + ctx + `, ` + args + `)
@@ -155,6 +162,16 @@ func TestAgencLuaNewMissionGithubCreatesAndSwitches(t *testing.T) {
 	}
 	if len(queued) != 1 || queued[0]["session_id"] != "s2" || queued[0]["window_id"] != "w2" {
 		t.Errorf("queued = %v, want one session.select s2/w2", queued)
+	}
+}
+
+func TestAgencLuaNewMissionBlankGithubRefIsACancel(t *testing.T) {
+	for _, input := range []string{`""`, `"   "`} {
+		queued, calls, raised := runAgencLuaActionInput(t, `{client_id = "c"}`, `{command = "newMission"}`, `"github"`, input)
+		mustNotRaise(t, raised)
+		if len(calls) != 1 || !strings.HasSuffix(calls[0], "rex new-mission-items --") || len(queued) != 0 {
+			t.Errorf("input %s: calls = %q queued = %v, want items only and no create", input, calls, queued)
+		}
 	}
 }
 

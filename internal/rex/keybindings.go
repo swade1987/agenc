@@ -175,6 +175,10 @@ local function trimmed(s)
   return (string.gsub(tostring(s or ""), "^%s*(.-)%s*$", "%1"))
 end
 
+-- create_timeout is how long a command that creates a mission may run, in
+-- seconds. run, dispatch and create-mission all use it, so they cannot drift.
+local create_timeout = 25
+
 -- run executes argv and raises its trimmed stderr when it fails, so Rex shows
 -- the reason to whoever pressed the key.
 local function run(a, timeout)
@@ -182,10 +186,10 @@ local function run(a, timeout)
   if r == nil then
     error(trimmed(err), 0)
   end
-  -- Only the commands that create a mission run for 25 seconds. When Rex
+  -- Only the commands that create a mission run for create_timeout seconds. When Rex
   -- stops one at that limit (its result says timed_out), the server is still
   -- starting the mission, so say where it will appear rather than "failed".
-  if r.timed_out and timeout == 25 then
+  if r.timed_out and timeout == create_timeout then
     error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)
   end
   if not r.ok then
@@ -225,7 +229,7 @@ local function switch_to(ctx, stdout)
 end
 
 local function dispatch(ctx, command)
-  local r = run(argv(ctx, "dispatch", {command}), 25)
+  local r = run(argv(ctx, "dispatch", {command}), create_timeout)
   switch_to(ctx, r.stdout)
 end
 
@@ -238,6 +242,9 @@ local function new_mission(ctx)
   local data, err = rex.json.decode(items.stdout)
   if data == nil then
     error(trimmed(err), 0)
+  end
+  if type(data) ~= "table" then
+    error("AgenC returned an unreadable New Mission list", 0)
   end
   if data.native ~= true then
     dispatch(ctx, "newMission")
@@ -275,9 +282,12 @@ local function new_mission(ctx)
       end
       error(table.concat(msg), 0)
     end
+    if trimmed(ref) == "" then
+      return
+    end
     choice = table.concat({"github:", ref})
   end
-  local r = run(argv(ctx, "create-mission", {choice}), 25)
+  local r = run(argv(ctx, "create-mission", {choice}), create_timeout)
   switch_to(ctx, r.stdout)
 end
 

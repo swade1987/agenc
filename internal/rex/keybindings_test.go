@@ -531,7 +531,7 @@ func TestGeneratedLuaSwitchesToNewMissionTab(t *testing.T) {
 		`local function switch_to(ctx, stdout)`,
 		`if ctx.client_id == nil then`,
 		`pcall(rex.client.queue, "session.select", {session_id = data.session_id, window_id = data.window_id})`,
-		`local r = run(argv(ctx, "dispatch", {command}), 25)`,
+		`local r = run(argv(ctx, "dispatch", {command}), create_timeout)`,
 		`switch_to(ctx, r.stdout)`,
 	} {
 		if !strings.Contains(code, want) {
@@ -560,7 +560,10 @@ func TestGeneratedLuaNewMissionFlow(t *testing.T) {
 		`if choice == "github" then`,
 		`rex.ui.input{title = "Github Repo", placeholder = "owner/repo, or a GitHub URL"}`,
 		`table.concat({"github:", ref})`,
-		`local r = run(argv(ctx, "create-mission", {choice}), 25)`,
+		`local r = run(argv(ctx, "create-mission", {choice}), create_timeout)`,
+		`if type(data) ~= "table" then`,
+		`"AgenC returned an unreadable New Mission list"`,
+		`if trimmed(ref) == "" then`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("generated Lua lacks %q", want)
@@ -597,11 +600,23 @@ func TestGeneratedLuaRoutesNewMissionNatively(t *testing.T) {
 func TestGeneratedLuaTimeoutSaysMissionIsStarting(t *testing.T) {
 	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
 	for _, want := range []string{
-		`if r.timed_out and timeout == 25 then`,
+		`if r.timed_out and timeout == create_timeout then`,
 		`error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("generated Lua lacks %q", want)
 		}
+	}
+}
+
+// TestGeneratedLuaCreateTimeoutIsOneNamedValue: the create timeout is written
+// once; no call or check carries the bare number.
+func TestGeneratedLuaCreateTimeoutIsOneNamedValue(t *testing.T) {
+	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
+	if n := strings.Count(code, "local create_timeout = 25"); n != 1 {
+		t.Errorf("create_timeout defined %d times, want 1", n)
+	}
+	if n := strings.Count(code, "25"); n != 1 {
+		t.Errorf("the literal 25 appears %d times in the generated Lua, want 1 (the definition)", n)
 	}
 }
