@@ -426,7 +426,7 @@ func listRepoLibrary(agencDirpath string) []repoLibraryEntry {
 			}
 			repos, _ := os.ReadDir(filepath.Join(reposDirpath, host.Name(), owner.Name()))
 			for _, repo := range repos {
-				if !repo.IsDir() {
+				if !repo.IsDir() || !config.IsLibraryRepoDirname(repo.Name()) {
 					continue
 				}
 				repoName := host.Name() + "/" + owner.Name() + "/" + repo.Name()

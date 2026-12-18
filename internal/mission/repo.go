@@ -3,6 +3,7 @@ package mission
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mattn/go-isatty"
 	"github.com/mieubrisse/stacktrace"
 
 	"github.com/odyssey/agenc/internal/config"
@@ -270,23 +272,42 @@ func ExtractGitHubRepoName(repoDirpath string) (string, error) {
 	return ParseGitHubRemoteURL(strings.TrimSpace(string(output)))
 }
 
-// cloneWaitDelay bounds how long a cancelled clone waits for git's output
-// pipes to close after its process group has been killed.
+// cloneWaitDelay bounds how long Run waits, once git has been killed, for a
+// non-*os.File output writer's copy to finish. With such a writer (the
+// server's log buffer) exec copies through a pipe, and a helper git started
+// can hold that pipe open after git itself is gone. An *os.File writer is
+// handed to git directly, so there is no pipe to wait on and this only bounds
+// the wait for the kill to take effect.
 const cloneWaitDelay = 2 * time.Second
+
+// stdinIsTerminal reports whether this process's stdin is a terminal. A
+// variable so tests can fix the answer.
+var stdinIsTerminal = func() bool { return isTerminalFile(os.Stdin) }
+
+// isTerminalFile reports whether f is a terminal.
+func isTerminalFile(f *os.File) bool {
+	return isatty.IsTerminal(f.Fd())
+}
+
+// cloneInOwnProcessGroup decides whether git clone runs in a process group of
+// its own. A person at a terminal needs git in the foreground group: git reads
+// credential, ssh host-key and passphrase prompts from /dev/tty, and a
+// background group gets SIGTTIN instead, so the clone would hang until its
+// timeout; and Ctrl-C reaches only the foreground group. Without a terminal
+// (Rex exec, the server) nothing can prompt, and an own group lets a cancel
+// kill git's helpers too, so none outlives the caller.
+func cloneInOwnProcessGroup(stdinIsTerminal bool) bool {
+	return !stdinIsTerminal
+}
 
 // EnsureRepoClone clones the repo into $AGENC_DIRPATH/repos/ if not already
 // present. Uses the provided cloneURL for the clone. Returns the clone
 // directory path.
 //
-// The final path only ever holds a complete clone: git clones into a temporary
-// sibling directory (named ".<leaf>.clone-<random>"), which is renamed into
-// place only after git succeeds. If a concurrent clone puts the final path in
-// place first, this one deletes its copy and returns the existing clone.
-//
-// Cancelling ctx stops the clone: git runs in its own process group, and the
-// whole group is killed, so helpers such as git-remote-https die too. git's
-// stdout goes to this process's stderr, so clone progress never reaches
-// machine-readable stdout. The clone is also bounded by gitOperationTimeout.
+// The clone goes through CloneIntoPlace, so the final path only ever holds a
+// complete clone and cancelling ctx stops the clone. git's stdout goes to this
+// process's stderr, so clone progress never reaches machine-readable stdout.
+// The clone is also bounded by gitOperationTimeout.
 func EnsureRepoClone(ctx context.Context, agencDirpath string, repoName string, cloneURL string) (string, error) {
 	cloneDirpath := config.GetRepoDirpath(agencDirpath, repoName)
 
@@ -295,49 +316,71 @@ func EnsureRepoClone(ctx context.Context, agencDirpath string, repoName string, 
 		return cloneDirpath, nil
 	}
 
+	if err := CloneIntoPlace(ctx, cloneDirpath, cloneURL, gitOperationTimeout, os.Stderr); err != nil {
+		return "", err
+	}
+	return cloneDirpath, nil
+}
+
+// CloneIntoPlace clones cloneURL so that it ends up at cloneDirpath, which only
+// ever holds a complete clone: git clones into a temporary sibling directory
+// (named ".<leaf>.clone-<random>", which the repo-library walkers skip), and
+// that is renamed into place only after git succeeds. If a concurrent clone
+// puts cloneDirpath in place first, this one deletes its copy and returns nil.
+// On any failure the temporary directory is removed.
+//
+// git's stdout and stderr both go to output. The clone stops when ctx is done
+// or timeout passes. Without a terminal, git runs in its own process group and
+// the whole group is killed (see cloneInOwnProcessGroup).
+func CloneIntoPlace(ctx context.Context, cloneDirpath string, cloneURL string, timeout time.Duration, output io.Writer) error {
 	parentDirpath := filepath.Dir(cloneDirpath)
 	if err := os.MkdirAll(parentDirpath, 0755); err != nil {
-		return "", stacktrace.Propagate(err, "failed to create directory '%s'", parentDirpath)
+		return stacktrace.Propagate(err, "failed to create directory '%s'", parentDirpath)
 	}
 
 	tempDirpath, err := os.MkdirTemp(parentDirpath, "."+filepath.Base(cloneDirpath)+".clone-")
 	if err != nil {
-		return "", stacktrace.Propagate(err, "failed to create a temporary clone directory in '%s'", parentDirpath)
+		return stacktrace.Propagate(err, "failed to create a temporary clone directory in '%s'", parentDirpath)
 	}
 	// Removes the temporary directory on every path that does not rename it
 	// into place; after a successful rename it no longer exists.
 	defer func() { _ = os.RemoveAll(tempDirpath) }()
+	// MkdirTemp makes the directory 0700; it becomes the library repo's root,
+	// whose mode is copied into missions, so give it an ordinary mode.
+	if err := os.Chmod(tempDirpath, 0755); err != nil {
+		return stacktrace.Propagate(err, "failed to set the mode of '%s'", tempDirpath)
+	}
 
-	cloneCtx, cancel := context.WithTimeout(ctx, gitOperationTimeout)
+	cloneCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	gitCmd := exec.CommandContext(cloneCtx, "git", "clone", cloneURL, tempDirpath)
-	gitCmd.Stdout = os.Stderr
-	gitCmd.Stderr = os.Stderr
-	// Own process group, killed whole on cancel, so git's helpers die too.
-	// AgenC builds for darwin and linux only (.goreleaser.yaml).
-	gitCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	gitCmd.Cancel = func() error { return syscall.Kill(-gitCmd.Process.Pid, syscall.SIGKILL) }
+	gitCmd.Stdout = output
+	gitCmd.Stderr = output
+	if cloneInOwnProcessGroup(stdinIsTerminal()) {
+		// AgenC builds for darwin and linux only (.goreleaser.yaml).
+		gitCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		gitCmd.Cancel = func() error { return syscall.Kill(-gitCmd.Process.Pid, syscall.SIGKILL) }
+	}
 	gitCmd.WaitDelay = cloneWaitDelay
 	if err := gitCmd.Run(); err != nil {
 		if ctxErr := cloneCtx.Err(); ctxErr != nil {
-			return "", stacktrace.Propagate(ctxErr, "clone of '%s' stopped: %v", cloneURL, err)
+			return stacktrace.Propagate(ctxErr, "clone of '%s' stopped: %v", cloneURL, err)
 		}
-		return "", stacktrace.Propagate(err, "failed to clone '%s'", cloneURL)
+		return stacktrace.Propagate(err, "failed to clone '%s'", cloneURL)
 	}
 
 	// A concurrent clone may have finished first; keep its copy.
 	if _, err := os.Stat(cloneDirpath); err == nil {
-		return cloneDirpath, nil
+		return nil
 	}
 	if err := os.Rename(tempDirpath, cloneDirpath); err != nil {
 		if _, statErr := os.Stat(cloneDirpath); statErr == nil {
-			return cloneDirpath, nil
+			return nil
 		}
-		return "", stacktrace.Propagate(err, "failed to move the clone of '%s' into place", cloneURL)
+		return stacktrace.Propagate(err, "failed to move the clone of '%s' into place", cloneURL)
 	}
-
-	return cloneDirpath, nil
+	return nil
 }
 
 // ParseRepoReference parses a repository reference in the format "owner/repo",
@@ -455,7 +498,7 @@ func DetectPreferredProtocol(agencDirpath string) bool {
 			}
 			repos, _ := os.ReadDir(filepath.Join(reposDirpath, host.Name(), owner.Name()))
 			for _, repo := range repos {
-				if !repo.IsDir() {
+				if !repo.IsDir() || !config.IsLibraryRepoDirname(repo.Name()) {
 					continue
 				}
 				repoDirpath := filepath.Join(reposDirpath, host.Name(), owner.Name(), repo.Name())

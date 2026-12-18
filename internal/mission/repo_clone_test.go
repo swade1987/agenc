@@ -93,6 +93,15 @@ func TestEnsureRepoClone_ClonesAtomically(t *testing.T) {
 	if leftover := cloneTempEntries(t, filepath.Dir(finalDirpath)); len(leftover) != 0 {
 		t.Errorf("temporary clone entries left behind: %v", leftover)
 	}
+	// The library root is copied into missions with its mode, so it must be
+	// an ordinary 0755 directory, not os.MkdirTemp's 0700.
+	info, err := os.Stat(finalDirpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0755 {
+		t.Errorf("final path mode = %o, want 755", mode)
+	}
 }
 
 func TestEnsureRepoClone_ExistingPathIsKept(t *testing.T) {
@@ -131,6 +140,7 @@ func TestEnsureRepoClone_ExistingPathIsKept(t *testing.T) {
 func TestEnsureRepoClone_CancelLeavesNothing(t *testing.T) {
 	agencDirpath := t.TempDir()
 	finalDirpath := config.GetRepoDirpath(agencDirpath, testCloneRepoName)
+	setStdinIsTerminal(t, false)
 	pidFilepath := filepath.Join(t.TempDir(), "grandchild.pid")
 	t.Setenv("FAKE_GIT_PIDFILE", pidFilepath)
 	installFakeGit(t, `sleep 60 &
@@ -221,5 +231,114 @@ func TestEnsureRepoClone_FailureLeavesNothing(t *testing.T) {
 	}
 	if leftover := cloneTempEntries(t, filepath.Dir(finalDirpath)); len(leftover) != 0 {
 		t.Errorf("temporary clone entries left behind: %v", leftover)
+	}
+}
+
+// setStdinIsTerminal fixes what the clone code believes about stdin for the
+// rest of the test, so a test does not depend on how go test was started.
+func setStdinIsTerminal(t *testing.T, isTerminal bool) {
+	t.Helper()
+	orig := stdinIsTerminal
+	stdinIsTerminal = func() bool { return isTerminal }
+	t.Cleanup(func() { stdinIsTerminal = orig })
+}
+
+func TestCloneInOwnProcessGroup(t *testing.T) {
+	if cloneInOwnProcessGroup(true) {
+		t.Error("with a terminal on stdin, git must stay in the foreground group so it can prompt and Ctrl-C reaches it")
+	}
+	if !cloneInOwnProcessGroup(false) {
+		t.Error("without a terminal (Rex exec, the server), git must get its own group so cancel kills its helpers")
+	}
+}
+
+// A pipe is not a terminal: the server and Rex exec give agenc no tty.
+func TestIsTerminalFile_Pipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if isTerminalFile(r) {
+		t.Error("a pipe reported as a terminal")
+	}
+}
+
+// The process-group decision reaches git: with a terminal git shares this
+// process's group, and without one it leads its own.
+func TestEnsureRepoClone_ProcessGroupFollowsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		isTerminal bool
+		wantShared bool
+	}{
+		{"terminal", true, true},
+		{"no terminal", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setStdinIsTerminal(t, tc.isTerminal)
+			pgidFilepath := filepath.Join(t.TempDir(), "pgid")
+			t.Setenv("FAKE_GIT_PGIDFILE", pgidFilepath)
+			installFakeGit(t, `ps -o pgid= -p $$ > "$FAKE_GIT_PGIDFILE"
+exit 1`)
+			_, _ = EnsureRepoClone(context.Background(), t.TempDir(), testCloneRepoName, "file:///nonexistent")
+			data, err := os.ReadFile(pgidFilepath)
+			if err != nil {
+				t.Fatalf("fake git did not record its group: %v", err)
+			}
+			gitPgid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatalf("bad pgid %q: %v", data, err)
+			}
+			if shared := gitPgid == syscall.Getpgrp(); shared != tc.wantShared {
+				t.Errorf("git pgid %d, test pgid %d: shared = %v, want %v", gitPgid, syscall.Getpgrp(), shared, tc.wantShared)
+			}
+		})
+	}
+}
+
+// CloneIntoPlace sends git's output to the writer it is given, which is how
+// the server captures it for its log.
+func TestCloneIntoPlace_OutputGoesToWriter(t *testing.T) {
+	finalDirpath := filepath.Join(t.TempDir(), "host", "owner", "repo")
+	installFakeGit(t, `echo "out-line"; echo "err-line" >&2; exit 1`)
+	var buf strings.Builder
+	if err := CloneIntoPlace(context.Background(), finalDirpath, "file:///nonexistent", time.Minute, &buf); err == nil {
+		t.Fatal("CloneIntoPlace succeeded when git failed")
+	}
+	if got := buf.String(); !strings.Contains(got, "out-line") || !strings.Contains(got, "err-line") {
+		t.Errorf("output = %q, want both of git's streams", got)
+	}
+	if leftover := cloneTempEntries(t, filepath.Dir(finalDirpath)); len(leftover) != 0 {
+		t.Errorf("temporary clone entries left behind: %v", leftover)
+	}
+}
+
+// An in-progress clone's temporary directory is not a repo: protocol
+// detection must not count it.
+func TestDetectPreferredProtocol_SkipsInProgressClones(t *testing.T) {
+	// A user's url.<base>.insteadOf rewrite would change what
+	// `git remote get-url` reports, so keep their git config out.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	agencDirpath := t.TempDir()
+	addRepoWithOrigin := func(relPath, origin string) {
+		dirpath := filepath.Join(config.GetReposDirpath(agencDirpath), relPath)
+		if err := os.MkdirAll(dirpath, 0755); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init"}, {"remote", "add", "origin", origin}} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = dirpath
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %s: %v", args, out, err)
+			}
+		}
+	}
+	addRepoWithOrigin("github.com/owner/real", "git@github.com:owner/real.git")
+	addRepoWithOrigin("github.com/owner/.other.clone-1", "https://github.com/owner/other.git")
+	if !DetectPreferredProtocol(agencDirpath) {
+		t.Error("an in-progress HTTPS clone outvoted the only real (SSH) repo")
 	}
 }

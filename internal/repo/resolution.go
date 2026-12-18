@@ -226,7 +226,7 @@ func GetProtocolPreference(agencDirpath string) (preferSSH bool, hasPreference b
 				}
 				repos, _ := os.ReadDir(filepath.Join(reposDirpath, host.Name(), owner.Name()))
 				for _, r := range repos {
-					if r.IsDir() {
+					if r.IsDir() && config.IsLibraryRepoDirname(r.Name()) {
 						hasRepos = true
 						break
 					}
