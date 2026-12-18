@@ -356,6 +356,33 @@ func TestAgencLuaAttachMissionCancelIsSilent(t *testing.T) {
 		if len(r.queued) != 0 {
 			t.Errorf("pick %s: queued = %v, want none", pick, r.queued)
 		}
+		// The third case cancels at the second pick, so that pick must have
+		// been shown: the search results.
+		if strings.HasPrefix(pick, "(n == 1)") && (len(r.picks) != 2 || r.picks[1].Title != "Search results") {
+			t.Errorf("pick %s: picks = %+v, want the cancel at a second Search results pick", pick, r.picks)
+		}
+	}
+}
+
+// TestAgencLuaAttachMissionFallsBackToLayerAtSecondPick: when the search
+// results pick cannot be shown (busy), the fzf layer opens instead, and
+// nothing is attached or queued.
+func TestAgencLuaAttachMissionFallsBackToLayerAtSecondPick(t *testing.T) {
+	r := runAgencLua(t, `{client_id = "c"}`, `{command = "switchMission"}`, `(n == 1) and {text = "fix"} or nil, "busy"`, "nil")
+	mustNotRaise(t, r.raised)
+	if len(r.picks) != 2 || r.picks[1].Title != "Search results" {
+		t.Errorf("picks = %+v, want the busy answer at the second Search results pick", r.picks)
+	}
+	if len(r.calls) == 0 || !strings.HasSuffix(r.calls[len(r.calls)-1], "rex dispatch -- switchMission") {
+		t.Errorf("calls = %q, want the layer last", r.calls)
+	}
+	for _, c := range r.calls {
+		if strings.Contains(c, "rex attach-mission ") {
+			t.Errorf("call %q after the fallback, want no attach", c)
+		}
+	}
+	if len(r.queued) != 0 {
+		t.Errorf("queued = %v, want none", r.queued)
 	}
 }
 
@@ -390,12 +417,14 @@ func TestAgencLuaAttachMissionWithoutClientAttachesButDoesNotSwitch(t *testing.T
 	}
 }
 
-// TestAgencLuaAttachMissionTimeoutSaysMissionIsStarting: attaching a stopped
-// mission resumes it, which can outlast the create limit; that timeout says
-// the mission is still starting, not that AgenC failed. Takes 25 seconds.
-func TestAgencLuaAttachMissionTimeoutSaysMissionIsStarting(t *testing.T) {
+// TestAgencLuaAttachMissionTimeoutSaysMissionIsResuming: attaching a stopped
+// mission resumes it, which can outlast the create limit. The server still
+// finishes the attach and links the tab into the caller's session (not the
+// pool), so that timeout says the mission is resuming and its tab will open
+// here, not that AgenC failed. Takes 25 seconds.
+func TestAgencLuaAttachMissionTimeoutSaysMissionIsResuming(t *testing.T) {
 	r := runAgencLua(t, `{client_id = "c"}`, `{command = "switchMission"}`, `"slow"`, "nil")
-	want := "The mission is still starting; it will appear in the pool. Switch to it with Attach Mission."
+	want := "The mission is still resuming; its tab will open in this session. Run Attach Mission again to switch to it."
 	if r.raised != want {
 		t.Errorf("raised %q, want %q", r.raised, want)
 	}

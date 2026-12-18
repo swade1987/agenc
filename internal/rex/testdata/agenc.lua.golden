@@ -38,6 +38,12 @@ end
 -- both use this one value, so they cannot drift.
 local create_timeout = 25
 
+-- resume_timeout_message is what an Attach Mission that outlasts
+-- create_timeout says. The server still finishes the attach and links the
+-- mission's tab into the caller's session, so the tab opens here, not in the
+-- pool.
+local resume_timeout_message = "The mission is still resuming; its tab will open in this session. Run Attach Mission again to switch to it."
+
 -- creates_mission reports whether the palette command named command creates a
 -- mission: one inject listed in create_commands, or an Open <repo> entry.
 local function creates_mission(command)
@@ -56,9 +62,13 @@ local function run(a, timeout, creates)
   end
   -- When Rex stops a command at its limit, its result says timed_out. If the
   -- command creates a mission (creates is true), the server is still starting
-  -- it, so say where it will appear rather than "failed". Any other command
-  -- started no mission, so say only that AgenC was too slow.
+  -- it, so say where it will appear rather than "failed". A caller whose
+  -- mission lands somewhere else passes its own message as creates instead.
+  -- Any other command started no mission, so say only that AgenC was too slow.
   if r.timed_out then
+    if type(creates) == "string" then
+      error(creates, 0)
+    end
     if creates then
       error("The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.", 0)
     end
@@ -238,8 +248,11 @@ local function attach_mission(ctx)
   end
   -- Attaching a stopped or archived mission resumes it, which can take as
   -- long as a create, so it gets the create limit and, on a timeout, the
-  -- still-starting message.
-  local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, true)
+  -- still-resuming message. Rex gives the whole action 30 seconds, not
+  -- counting time spent in a picker: the items call, an optional search and
+  -- this attach share that budget. The first two are normally fast, so the
+  -- attach gets almost all of it.
+  local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, resume_timeout_message)
   switch_to(ctx, r.stdout)
 end
 

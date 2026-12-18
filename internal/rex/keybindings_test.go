@@ -609,7 +609,7 @@ func TestGeneratedLuaTimeoutSaysMissionIsStarting(t *testing.T) {
 	code := stripLuaComments(GenerateAgencLua(todaysDefaultParams(t)))
 	for _, want := range []string{
 		`local function run(a, timeout, creates)`,
-		"if r.timed_out then\n    if creates then\n      error(\"The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.\", 0)\n    end\n    error(\"AgenC took too long to answer.\", 0)\n  end",
+		"if r.timed_out then\n    if type(creates) == \"string\" then\n      error(creates, 0)\n    end\n    if creates then\n      error(\"The mission is still starting; it will appear in the pool. Switch to it with Attach Mission.\", 0)\n    end\n    error(\"AgenC took too long to answer.\", 0)\n  end",
 		`local r = run(argv(ctx, "dispatch", {command}), create_timeout, creates_mission(command))`,
 		`local r = run(argv(ctx, "create-mission", {choice}), create_timeout, true)`,
 	} {
@@ -680,7 +680,8 @@ func TestGeneratedLuaAttachMissionFlow(t *testing.T) {
 		`title = "Search results", placeholder = "Filter missions", items = items}`,
 		`"Attach Mission got no answer: "`,
 		`error("Attach Mission returned an unexpected answer", 0)`,
-		`local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, true)`,
+		`local resume_timeout_message = "The mission is still resuming; its tab will open in this session. Run Attach Mission again to switch to it."`,
+		`local r = run(argv(ctx, "attach-mission", {choice}), create_timeout, resume_timeout_message)`,
 	} {
 		if !strings.Contains(code, want) {
 			t.Errorf("generated Lua lacks %q", want)
