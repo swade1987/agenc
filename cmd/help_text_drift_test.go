@@ -85,6 +85,8 @@ func TestHelpTextFlagReferencesExist(t *testing.T) {
 // under docs/plans/ and docs/research/ are dated records of past thinking and are
 // deliberately left alone.
 var handWrittenDocRelFilepaths = []string{
+	"../docs/1password.md",
+	"../docs/authentication.md",
 	"../docs/configuration.md",
 	"../docs/contributing.md",
 	"../docs/getting-started.md",

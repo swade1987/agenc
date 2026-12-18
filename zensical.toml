@@ -53,11 +53,6 @@ nav = [
   ] },
 ]
 
-[project.markdown_extensions.pymdownx.superfences]
-custom_fences = [
-  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
-]
-
 [project.theme]
 features = [
   "content.action.edit",
@@ -73,10 +68,12 @@ features = [
 
 [[project.theme.palette]]
 scheme = "default"
+media = "(prefers-color-scheme: light)"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
 scheme = "slate"
+media = "(prefers-color-scheme: dark)"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to light mode"

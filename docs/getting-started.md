@@ -66,7 +66,7 @@ You will want to do work on the side while Claude is busy. Press `ctrl-y` to ope
 - open a side shell in the current mission's workspace ("Side Shell" or `ctrl-p`)
 - check your notifications ("Notification Center" or `ctrl-n`)
 - launch a side mission ("New Mission", "Side Claude" or "Quick Claude")
-- switch between running missions ("Switch Mission" or `ctrl-m`)
+- switch between running missions ("Attach Mission" or `ctrl-m`)
 - send feedback about AgenC ("Send Feedback")
 
 These commands are cheap; use them freely. AgenC is designed for having ten or more threads going at once.

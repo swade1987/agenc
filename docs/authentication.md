@@ -61,7 +61,7 @@ flowchart TD
     B -->|yes| C["Sets CLAUDE_CODE_OAUTH_TOKEN"]
     B -->|no| D["Leaves it unset"]
     C --> E["Claude signs in<br/>with the token"]
-    D --> F["Claude signs in with<br/>claude auth login"]
+    D --> F["Claude uses the login from<br/>claude auth login"]
 ```
 
 A mission's own environment variables (`--env`) cannot set

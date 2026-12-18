@@ -1,7 +1,7 @@
 How AgenC works
 ===============
 
-![](images/architecture.png)
+![Diagram: a daemon syncs the repo library from remotes and copies your global Claude config into a tracking repo. Each mission, shown in its own tmux window, runs Claude inside a wrapper, working in its own repo copy cloned from the library and a pinned copy of the global Claude config.](images/architecture.png)
 
 AgenC is a few cooperating parts: missions, a wrapper for each mission, a background server and a shared repo library. This page describes what each does for you. The [system architecture](system-architecture.md) describes the code.
 
@@ -24,7 +24,7 @@ Stopping a mission ends its wrapper and Claude but keeps its folder, and archivi
 stateDiagram-v2
     direction TB
     [*] --> Live : mission new
-    Live --> STOPPED : stop, idle timeout<br/>or Claude exits
+    Live --> STOPPED : stop, idle timeout<br/>(detached only)<br/>or Claude exits
     STOPPED --> Live : attach
     Live --> ARCHIVED : archive
     STOPPED --> ARCHIVED : archive

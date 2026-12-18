@@ -60,6 +60,7 @@ If you already use AgenC:
 - [Configuration](configuration.md) describes `config.yml`, palette commands and synced repos.
 - [CLI commands](cli/agenc.md) lists every command and flag.
 - [Upgrading](upgrading.md) lists changes that need action when you upgrade.
+- [Troubleshooting](troubleshooting.md) covers common problems and how to fix them.
 
 If you are curious:
 
