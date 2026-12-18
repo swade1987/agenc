@@ -628,6 +628,13 @@ check "the mission's block runs the stand-in claude" stand_in_ready
 wpid2="$(wrapper_pid "${mission2_id}")"
 wait_until 15 wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"
 check "the second wrapper runs the fakebin path the server pinned, not the Rex PATH copy" wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"
+if ! wrapper_child_runs "${wpid2}" "${standin_claude_filepath}"; then
+    echo "  diag: wpid2='${wpid2}' want='${standin_claude_filepath}'"
+    echo "  diag: children of wpid2:"; ps -A -o pid= -o ppid= -o command= 2>/dev/null | awk -v p="${wpid2}" '$2 == p' | sed 's/^/    /'
+    echo "  diag: claude processes:"; ps -A -o pid= -o ppid= -o command= 2>/dev/null | awk '/claude/ && !/awk/' | sed 's/^/    /'
+    echo "  diag: server log tail:"; tail -n 15 _test-env/server/server.log 2>/dev/null | sed 's/^/    /'
+    echo "  diag: wrapper log tail:"; tail -n 15 "_test-env/missions/${mission2_id}/wrapper.log" 2>/dev/null | cut -c1-300 | sed 's/^/    /'
+fi
 
 window_blocks() { rexc window inspect "${1}" --json 2>/dev/null | jq -r '.layers[].blocks[].block_id'; }
 floating_block() { rexc window inspect "${1}" --json 2>/dev/null | jq -r '.layers[] | select(.kind == "floating") | .blocks[].block_id'; }
