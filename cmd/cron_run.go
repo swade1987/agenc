@@ -48,6 +48,10 @@ func runCronRun(cmd *cobra.Command, args []string) error {
 		return stacktrace.NewError("cron job '%s' has no ID — re-create it or add an 'id' field to config.yml", name)
 	}
 
+	if err := server.ValidateCronRepo(cronCfg.Repo); err != nil {
+		return stacktrace.Propagate(err, "cron job '%s' has an invalid repo", name)
+	}
+
 	// Build source metadata as proper JSON to avoid injection from cron names
 	sourceMetadata, err := json.Marshal(map[string]string{"cron_name": name, "trigger": server.ManualCronTrigger})
 	if err != nil {

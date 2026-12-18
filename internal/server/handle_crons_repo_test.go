@@ -62,13 +62,13 @@ func TestHandleUpdateCron_RejectsInvalidRepo(t *testing.T) {
 
 func TestValidateCronRepo(t *testing.T) {
 	for _, ok := range []string{"", "owner/repo", "github.com/owner/repo", "https://github.com/owner/repo"} {
-		if err := validateCronRepo(ok); err != nil {
-			t.Errorf("validateCronRepo(%q) = %v, want nil", ok, err)
+		if err := ValidateCronRepo(ok); err != nil {
+			t.Errorf("ValidateCronRepo(%q) = %v, want nil", ok, err)
 		}
 	}
 	for _, bad := range []string{"-x", "../evil"} {
-		if err := validateCronRepo(bad); err == nil {
-			t.Errorf("validateCronRepo(%q) = nil, want error", bad)
+		if err := ValidateCronRepo(bad); err == nil {
+			t.Errorf("ValidateCronRepo(%q) = nil, want error", bad)
 		}
 	}
 }

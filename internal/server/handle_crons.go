@@ -14,13 +14,13 @@ import (
 	"github.com/odyssey/agenc/internal/repo"
 )
 
-// validateCronRepo rejects a cron repo value that `agenc mission new` would
+// ValidateCronRepo rejects a cron repo value that `agenc mission new` would
 // refuse, so the failure surfaces when the cron is saved rather than on every
 // run. An empty repo is valid (it means a blank mission). The value is only
 // checked, never rewritten. The clone protocol does not affect validity, so
 // preferSSH is arbitrary; the default owner is resolved as `mission new` does,
 // and only when the value is a bare name that needs it.
-func validateCronRepo(ref string) error {
+func ValidateCronRepo(ref string) error {
 	if ref == "" {
 		return nil
 	}
@@ -116,7 +116,7 @@ func (s *Server) handleCreateCron(w http.ResponseWriter, r *http.Request) error 
 	if req.Prompt == "" {
 		return newHTTPError(http.StatusBadRequest, "prompt cannot be empty")
 	}
-	if err := validateCronRepo(req.Repo); err != nil {
+	if err := ValidateCronRepo(req.Repo); err != nil {
 		return newHTTPErrorf(http.StatusBadRequest, "%s", err.Error())
 	}
 
@@ -172,7 +172,7 @@ func (s *Server) handleUpdateCron(w http.ResponseWriter, r *http.Request) error 
 	}
 
 	if req.Repo != nil {
-		if err := validateCronRepo(*req.Repo); err != nil {
+		if err := ValidateCronRepo(*req.Repo); err != nil {
 			return newHTTPErrorf(http.StatusBadRequest, "%s", err.Error())
 		}
 	}
