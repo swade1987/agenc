@@ -8,6 +8,7 @@ import (
 
 	"github.com/mieubrisse/stacktrace"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 )
 
@@ -80,6 +81,10 @@ func CreateMissionDir(logger *log.Logger, agencDirpath string, missionID string,
 // does not merge, so a caller marking a session through --settings would
 // replace AgenC's hooks, prime hook, repo-library guard, agent-dir allow and
 // server-socket allowlist wholesale while the mission went on looking healthy.
+//
+// configuredClaudeBinary is the claudeBinary value from config.yml ("" when
+// unset); internal/claudebin resolves the binary from it, the
+// AGENC_CLAUDE_BIN override, PATH and the known install locations.
 func BuildClaudeCmd(
 	agencDirpath string,
 	missionID string,
@@ -87,6 +92,7 @@ func BuildClaudeCmd(
 	extraClaudeArgs []string,
 	claudeArgs []string,
 	missionEnv map[string]string,
+	configuredClaudeBinary string,
 ) (*exec.Cmd, error) {
 	// Deliver AgenC's operational overlay (hooks, prime, guard, allow/deny,
 	// server socket) via --settings so it applies to every spawn shape
@@ -99,10 +105,11 @@ func BuildClaudeCmd(
 	fullArgs = append(fullArgs, claudeArgs...)
 	claudeArgs = fullArgs
 
-	claudeBinary, err := exec.LookPath("claude")
+	resolved, err := claudebin.Resolve(configuredClaudeBinary)
 	if err != nil {
-		return nil, stacktrace.Propagate(err, "'claude' binary not found in PATH")
+		return nil, stacktrace.Propagate(err, "cannot start claude")
 	}
+	claudeBinary := resolved.Path
 
 	secretsEnvFilepath := filepath.Join(agentDirpath, config.UserClaudeDirname, config.SecretsEnvFilename)
 
@@ -271,10 +278,10 @@ func buildNewConversationArgs(initialPrompt string) []string {
 // initialPrompt is non-empty, it is passed as a positional argument to pre-fill
 // the first message. Returns the running command. The caller is responsible for
 // calling cmd.Wait().
-func SpawnClaudeWithPrompt(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, initialPrompt string, missionEnv map[string]string) (*exec.Cmd, error) {
+func SpawnClaudeWithPrompt(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, initialPrompt string, missionEnv map[string]string, configuredClaudeBinary string) (*exec.Cmd, error) {
 	args := buildNewConversationArgs(initialPrompt)
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv)
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, configuredClaudeBinary)
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "failed to build claude command")
 	}
@@ -316,10 +323,10 @@ func buildResumeArgs(sessionID string, initialPrompt string) []string {
 // argument so claude submits it as the first message after resuming.
 // Returns the running command. The caller is responsible for calling
 // cmd.Wait().
-func SpawnClaudeResumeWithSession(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, sessionID string, initialPrompt string, missionEnv map[string]string) (*exec.Cmd, error) {
+func SpawnClaudeResumeWithSession(agencDirpath string, missionID string, agentDirpath string, extraClaudeArgs []string, sessionID string, initialPrompt string, missionEnv map[string]string, configuredClaudeBinary string) (*exec.Cmd, error) {
 	args := buildResumeArgs(sessionID, initialPrompt)
 
-	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv)
+	cmd, err := BuildClaudeCmd(agencDirpath, missionID, agentDirpath, extraClaudeArgs, args, missionEnv, configuredClaudeBinary)
 	if err != nil {
 		return nil, stacktrace.Propagate(err, "failed to build claude resume command")
 	}

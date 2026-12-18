@@ -58,6 +58,11 @@ type Wrapper struct {
 	// config must not shift underneath a mission mid-restart.
 	claudeSpawnArgs []string
 
+	// configuredClaudeBinary is config's claudeBinary ("" when unset), read
+	// with the rest of config at construction. Each spawn resolves the binary
+	// from it afresh through internal/claudebin.
+	configuredClaudeBinary string
+
 	// missionEnv is the mission's own environment variables, injected into every
 	// Claude spawn's process environment. Read off the mission record by the
 	// caller, which is what makes them outlive this wrapper: a reload, a
@@ -172,6 +177,7 @@ func NewWrapper(
 			ClaudePassthroughArgs: missionClaudePassthroughArgs,
 		}),
 		missionEnv:                     missionEnv,
+		configuredClaudeBinary:         cfg.ClaudeBinary,
 		missionDirpath:                 config.GetMissionDirpath(agencDirpath, missionID),
 		agentDirpath:                   config.GetMissionAgentDirpath(agencDirpath, missionID),
 		client:                         server.NewClient(config.GetServerSocketFilepath(agencDirpath)),
@@ -385,12 +391,12 @@ func (w *Wrapper) spawnClaudeDirectly(isResume bool) error {
 	if isResume {
 		sessionID := claudeconfig.GetLastSessionID(w.agencDirpath, w.missionID)
 		if sessionID != "" && claudeconfig.ProjectDirectoryExists(w.agentDirpath) {
-			cmd, err = mission.SpawnClaudeResumeWithSession(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, sessionID, w.initialPrompt, w.missionEnv)
+			cmd, err = mission.SpawnClaudeResumeWithSession(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, sessionID, w.initialPrompt, w.missionEnv, w.configuredClaudeBinary)
 		} else {
-			cmd, err = mission.SpawnClaudeWithPrompt(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, w.initialPrompt, w.missionEnv)
+			cmd, err = mission.SpawnClaudeWithPrompt(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, w.initialPrompt, w.missionEnv, w.configuredClaudeBinary)
 		}
 	} else {
-		cmd, err = mission.SpawnClaudeWithPrompt(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, w.initialPrompt, w.missionEnv)
+		cmd, err = mission.SpawnClaudeWithPrompt(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, w.initialPrompt, w.missionEnv, w.configuredClaudeBinary)
 	}
 
 	if err != nil {
@@ -1062,7 +1068,7 @@ func (w *Wrapper) buildHeadlessClaudeCmd(isResume bool) (*exec.Cmd, error) {
 		args = []string{"--print", "-p", w.initialPrompt}
 	}
 
-	return mission.BuildClaudeCmd(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, args, w.missionEnv)
+	return mission.BuildClaudeCmd(w.agencDirpath, w.missionID, w.agentDirpath, w.claudeSpawnArgs, args, w.missionEnv, w.configuredClaudeBinary)
 }
 
 // gracefulShutdownClaude attempts to gracefully shut down a Claude process.

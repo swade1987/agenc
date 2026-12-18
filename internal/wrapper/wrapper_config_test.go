@@ -51,3 +51,18 @@ func TestNewWrapperPutsConfigArgsBeforeMissionArgs(t *testing.T) {
 		t.Fatalf("expected %v, got %v", expected, w.claudeSpawnArgs)
 	}
 }
+
+// The wrapper carries config's claudeBinary to every spawn, so a daemon whose
+// PATH lacks claude still starts the binary the user named.
+func TestNewWrapperCarriesConfiguredClaudeBinary(t *testing.T) {
+	agencDirpath := t.TempDir()
+	writeWrapperTestConfig(t, agencDirpath, "claudeBinary: /opt/claude/bin/claude\n")
+
+	w, err := NewWrapper(agencDirpath, "test-mission-uuid", "", "", nil, nil)
+	if err != nil {
+		t.Fatalf("NewWrapper failed: %v", err)
+	}
+	if w.configuredClaudeBinary != "/opt/claude/bin/claude" {
+		t.Fatalf("configuredClaudeBinary = %q, want %q", w.configuredClaudeBinary, "/opt/claude/bin/claude")
+	}
+}

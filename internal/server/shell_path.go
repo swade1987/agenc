@@ -3,10 +3,10 @@ package server
 import (
 	"context"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/shellpath"
 )
@@ -102,9 +102,18 @@ func (s *Server) startShellPATHResolution(ctx context.Context) {
 		}
 		s.cronSyncer.SetPlistPATH(resolved)
 
-		claudePath := "not found"
-		if p, err := exec.LookPath("claude"); err == nil {
-			claudePath = p
+		// Report claude as a spawn would find it. Config is read here rather
+		// than through getConfig because the cache may not be loaded yet.
+		configuredClaudeBinary := ""
+		if cfg, _, err := config.ReadAgencConfig(s.agencDirpath); err == nil {
+			configuredClaudeBinary = cfg.ClaudeBinary
+		}
+		var claudePath string
+		if r, err := claudebin.Resolve(configuredClaudeBinary); err == nil {
+			claudePath = r.Path + " (from " + r.Source + ")"
+		} else {
+			// The first line says what is wrong; the rest is the remedy.
+			claudePath = "unresolved: " + strings.SplitN(err.Error(), "\n", 2)[0]
 		}
 		s.logger.Printf("Shell PATH: mode=%s shell=%s PATH=%s; claude=%s; set shellPathMode: off to keep the inherited PATH",
 			mode, shell, merged, claudePath)

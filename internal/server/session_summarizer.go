@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 )
 
@@ -32,7 +33,9 @@ const (
 // generateSessionSummary calls Claude Haiku via the CLI to produce a short
 // description of what the user is working on, based on their first message.
 // maxWords controls the upper word-count bound rendered into the system prompt.
-func generateSessionSummary(ctx context.Context, agencDirpath string, firstUserMessage string, maxWords int) (string, error) {
+// configuredClaudeBinary is config's claudeBinary ("" when unset), from which
+// internal/claudebin resolves the binary to run.
+func generateSessionSummary(ctx context.Context, agencDirpath string, configuredClaudeBinary string, firstUserMessage string, maxWords int) (string, error) {
 	// Truncate long prompts
 	truncated := firstUserMessage
 	if len(truncated) > summarizerMaxPromptLen {
@@ -41,10 +44,11 @@ func generateSessionSummary(ctx context.Context, agencDirpath string, firstUserM
 
 	systemPrompt := buildSummarizerSystemPrompt(maxWords)
 
-	claudeBinary, err := exec.LookPath("claude")
+	resolved, err := claudebin.Resolve(configuredClaudeBinary)
 	if err != nil {
-		return "", fmt.Errorf("'claude' binary not found in PATH: %w", err)
+		return "", fmt.Errorf("cannot run claude: %w", err)
 	}
+	claudeBinary := resolved.Path
 
 	cmdCtx, cancel := context.WithTimeout(ctx, summarizerTimeout)
 	defer cancel()
