@@ -901,6 +901,7 @@ Database Schema
 | `session_name_updated_at` | TEXT | When `session_name` was last updated (nullable) |
 | `cron_id` | TEXT | UUID of the cron that spawned this mission (nullable) |
 | `cron_name` | TEXT | Name of the cron job (nullable, used for orphan tracking) |
+| `unattended` | INTEGER | Whether nobody is expected to be at the mission's terminal: 1 for cron and headless missions, 0 for one a person started (nullable; rows predating the column are NULL and are classified by `source`) |
 | `tmux_pane` | TEXT | Tmux pane ID where the mission wrapper is running (nullable, cleared on exit) |
 | `prompt_count` | INTEGER | Total number of user prompt submissions, incremented by `UserPromptSubmit` hook |
 | `last_summary_prompt_count` | INTEGER | Value of `prompt_count` when the AI summary was last generated. The server re-summarizes when `prompt_count - last_summary_prompt_count >= 10` |
