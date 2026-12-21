@@ -507,6 +507,14 @@ func validateCreateMissionClaudeInputs(req CreateMissionRequest) error {
 	return nil
 }
 
+// isUnattendedRequest reports whether nobody is at the keyboard for this
+// create: a headless spawn or one fired by cron. It is the one statement of
+// the rule, shared by the stored flag (which the idle reaper reads) and the
+// wrapper's --unattended flag.
+func isUnattendedRequest(req CreateMissionRequest) bool {
+	return req.Headless || req.Source == CronMissionSource
+}
+
 // buildCreateMissionParams translates a create request into the database
 // creation params. The optional string fields are pointers on the row, so an
 // unset one must stay nil rather than become an empty string.
@@ -514,6 +522,7 @@ func buildCreateMissionParams(req CreateMissionRequest) *database.CreateMissionP
 	createParams := &database.CreateMissionParams{
 		ClaudePassthroughArgs: req.ClaudePassthroughArgs,
 		ClaudeEnv:             req.ClaudeEnv,
+		Unattended:            isUnattendedRequest(req),
 	}
 	if req.Source != "" {
 		createParams.Source = &req.Source
@@ -959,8 +968,7 @@ func (s *Server) spawnWrapper(missionRecord *database.Mission, req CreateMission
 	// Build the wrapper command for the pool window.
 	// --run-wrapper tells the resume command to run the wrapper directly
 	// in the current process rather than going through the attach flow.
-	unattended := req.Headless || req.Source == CronMissionSource
-	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, req.Prompt, unattended)
+	resumeCmd, err := s.buildWrapperResumeCmd(missionRecord.ID, req.Prompt, isUnattendedRequest(req))
 	if err != nil {
 		return false, err
 	}
