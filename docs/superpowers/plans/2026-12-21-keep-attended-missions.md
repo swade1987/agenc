@@ -82,6 +82,7 @@ Review Focus
 - Modify: `scripts/e2e-test.sh` (idle-timeout section, after the existing two assertions)
 
 - [ ] **Step 1: Write the test.** In the same section, create a mission without `--headless` (`--blank --no-focus`), wait until its wrapper reports a state as the existing section does, backdate `created_at` 40 minutes, wait at least two 10-second scans, then assert with the script's helpers that `mission inspect` does not show `STOPPED` and the server log has no "Idle timeout: stopping mission <short id>" line. Skip on the same no-wrapper-state condition the section already uses.
+  Every existing E2E mission is created `--headless`. If a non-headless mission cannot be created or reach a wrapper state in the test environment, do not fake one (for example by flipping the column on a headless mission and calling it attended): stop and report what blocked it, so the gap is named rather than papered over.
 - [ ] **Step 2: Confirm it fails without the fix.** Stash Tasks 1 and 2's code (`git stash` of the non-test files, or check out `origin/main`'s `internal/` over the branch temporarily), run `make e2e`, see the new assertion fail; restore.
 - [ ] **Step 3: Run** `make e2e` on the branch. Expected: all pass, including "idle timeout still reaps an idle mission".
 - [ ] **Step 4: Commit** `test(e2e): an attended mission survives the idle timeout`.
