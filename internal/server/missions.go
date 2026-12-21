@@ -1846,8 +1846,10 @@ func (s *Server) handleRecordPrompt(w http.ResponseWriter, r *http.Request) erro
 // backend hands back a different pane ID, it is persisted so the mission stays
 // joined to its window.
 func (s *Server) reloadMissionInPlace(missionRecord *database.Mission, paneID string, prompt string) error {
-	// A reload has no person behind it, and whether the mission was started
-	// headless is not stored, so what decides is whether anyone can see the
+	// A reload has no person behind it. Whether the mission was started
+	// headless is stored, and drives the idle timeout, but this flag only
+	// decides how the wrapper handles a startup failure (wait for Enter vs
+	// exit), so the reload still infers it from whether anyone can see the
 	// pane: one that no user session shows is unattended. If the backend
 	// cannot say, linkedPaneSessions is empty and the pane counts as
 	// unattended too, which costs only the pause; the error still reaches
