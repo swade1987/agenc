@@ -176,6 +176,26 @@ func TestDetachOfPoolOnlyMissionFromAnotherSessionSucceeds(t *testing.T) {
 	}
 }
 
+// TestDetachDoesNotNameTheCallersOwnSessionAsThePool checks that when the
+// backend cannot say which sessions show the window, a caller whose own session
+// shows it is not told that session is the pool.
+func TestDetachDoesNotNameTheCallersOwnSessionAsThePool(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, paneID := setUpAttachableMission(t, srv, fake)
+	if err := fake.ShowWindow(paneID, "cockpit", true); err != nil {
+		t.Fatalf("failed to show the window: %v", err)
+	}
+	fake.Err["LinkedSessions"] = errors.New("query failed")
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"tmux_session":"cockpit"}`))
+	req.SetPathValue("id", missionID)
+	if err := srv.handleDetachMission(httptest.NewRecorder(), req); err != nil {
+		t.Fatalf("expected the failed query to stay a no-op, got %v", err)
+	}
+}
+
 func TestDetachRequiresSessionOrPane(t *testing.T) {
 	srv := newIdleTimeoutTestServer(t)
 	fake := terminal.NewFake()

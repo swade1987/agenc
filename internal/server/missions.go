@@ -1481,12 +1481,14 @@ func (s *Server) handleDetachMission(w http.ResponseWriter, r *http.Request) err
 	}
 	paneID := *missionRecord.TmuxPane
 
-	linkedSessions := s.linkedPaneSessions()[paneID]
-	unlinkTargets := resolveUnlinkTargets(tmuxSession, linkedSessions)
+	paneSessions, linksErr := s.terminal.LinkedSessions()
+	unlinkTargets := resolveUnlinkTargets(tmuxSession, paneSessions[paneID])
 	if len(unlinkTargets) == 0 {
-		// A caller sitting in the pool sees the tab stay put, so say why rather
-		// than succeed silently.
-		if s.terminal.PaneInSession(paneID, tmuxSession) {
+		// No session but the pool shows the window, so a caller whose session
+		// holds it is in the pool and sees the tab stay put: say why rather
+		// than succeed silently. When the query failed, that session may be the
+		// caller's own, so claim nothing.
+		if linksErr == nil && s.terminal.PaneInSession(paneID, tmuxSession) {
 			return newHTTPErrorf(http.StatusConflict, "this mission is already in the pool session '%s', so there is nothing to detach; attach it from a session of your own first", tmuxSession)
 		}
 		s.logger.Printf("Mission %s is linked into no session outside the pool; detach is a no-op", database.ShortID(resolvedID))
