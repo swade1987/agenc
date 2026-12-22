@@ -223,7 +223,7 @@ func buildSyncStalledDetail(repoDirpath string, since time.Time, cause string, c
 	writePendingFileList(&sb, changes)
 	sb.WriteString("## How to resolve\n\n")
 	sb.WriteString("Restart the server: run `agenc server stop`, then `agenc server start`. If the same thing happens again, " +
-		"run the copy's commit hooks and `git fetch` by hand to find the one that hangs.\n\n")
+		"run `git fetch` and the commit hooks by hand, in the copy the loop was busy with, to find what hangs.\n\n")
 	sb.WriteString(pauseResolutionNote(pauseReasonSyncStalled))
 	return sb.String()
 }
