@@ -125,7 +125,8 @@ The server runs fourteen concurrent background goroutines, plus a fifteenth in t
 
 **2. Config auto-commit loop** (`internal/server/config_auto_commit.go`)
 - Runs on a fixed interval, with the first cycle delayed after startup
-- If `$AGENC_DIRPATH/config/` is a Git repo with uncommitted changes: stages all, commits with timestamp message, pushes (if `origin` remote exists)
+- If `$AGENC_DIRPATH/config/` is a Git repo with uncommitted changes: stages all, commits with timestamp message
+- Every cycle, changed or not: pushes if the current branch has commits that are on no remote branch (and an `origin` remote exists), so a commit whose push failed is pushed by a later cycle
 - Each git command, with any hook it runs, ends within 10 minutes (`internal/boundedexec`), so one that hangs costs that cycle and the next one tries again
 
 **3. Config watcher loop** (`internal/server/config_watcher.go`)
@@ -149,6 +150,7 @@ The server runs fourteen concurrent background goroutines, plus a fifteenth in t
 **6. Auto-summary loop** (`internal/server/auto_summary_loop.go`)
 - Runs on a fixed 3-second interval
 - Queries sessions where `auto_summary = ''` AND `known_file_size > last_auto_summary_scan_offset` (empty summary plus new bytes since the last auto-summary scan)
+- Each `claude` call is ended after 30 seconds with everything it started (`internal/boundedexec`), and a process left behind by a call that finished is not waited for, so neither holds up the next session
 - For each: scans new bytes for the first user-role line with string content (skipping tool results / multimodal array content), early-returning on the first match
 - Branches:
   - First user message found → calls Claude Haiku via `claude --print --model <haiku>` to generate a 3-N word description; on success, atomically writes `auto_summary` and advances `last_auto_summary_scan_offset` to `known_file_size`, then triggers tmux window title reconciliation
@@ -625,7 +627,7 @@ Per-mission Claude child process management.
 
 ### Utility packages
 
-- `internal/boundedexec/` — runs a command that always ends by its timeout, together with every process it started (`boundedexec.go`): its own process group, SIGTERM first so git can remove its `index.lock`, then SIGKILL. Used for the git commands and hooks of the library refresh, the config auto-commit and writeable copies. Depends on no other `internal/` package.
+- `internal/boundedexec/` — runs a command that always ends by its timeout, together with every process it started (`boundedexec.go`): its own process group, SIGTERM first so git can remove its `index.lock`, then SIGKILL. Used for the git commands and hooks of the library refresh, the config auto-commit and writeable copies, and for the auto-summary loop's `claude` calls. Depends on no other `internal/` package.
 - `internal/version/` — single `Version` string set via ldflags at build time (`version.go`)
 - `internal/claudebin/` — finds the claude binary for everything that runs it (mission spawn through `internal/mission`, the session summarizer, the start-up `Shell PATH:` log line and the spawn preflight in `internal/server`, token setup in `internal/config`): the `AGENC_CLAUDE_BIN` override, then config's `claudeBinary`, then PATH, then known install locations; a bad override is an error and never falls through, and nothing is cached (`claudebin.go`). Depends on no other `internal/` package. The server's `buildWrapperResumeCmd` resolves claude before every pool window it creates or respawns and exports the resolved path as the wrapper's `AGENC_CLAUDE_BIN`, so the wrapper runs exactly the binary the server checked whatever `PATH` the terminal backend gives the window; the wrapper takes that pin and unsets it (`internal/wrapper/wrapper.go`), so it never reaches Claude or a server forked from inside the mission; mission create does so before writing any state, so a missing claude is an HTTP 500 rather than a window that fails. A wrapper that still fails to start appends the error to `wrapper.log` (`cmd/mission_resume.go`) and waits for Enter only when attended; the server passes `--unattended` for headless and cron spawns, and for a reload or stash restore whose pane only the pool holds (no user session shows it), and the wrapper also treats a mission whose source is `cron` as unattended.
 - `internal/history/` — `FindFirstPrompt` extracts the first user prompt from Claude's `history.jsonl` for a given mission UUID (`history.go`)
@@ -799,7 +801,7 @@ Implemented in `internal/mission/mission.go:buildClaudeCmd` and `internal/wrappe
 
 ### Config auto-sync
 
-The `$AGENC_DIRPATH/config/` directory can optionally be a Git repo. The server's config auto-commit loop (`internal/server/config_auto_commit.go`) checks on a fixed interval: if there are uncommitted changes, it stages all, commits with a timestamped message, and pushes (skipping push if no `origin` remote exists). This keeps agent configuration version-controlled without manual effort.
+The `$AGENC_DIRPATH/config/` directory can optionally be a Git repo. The server's config auto-commit loop (`internal/server/config_auto_commit.go`) checks on a fixed interval: if there are uncommitted changes, it stages all and commits with a timestamped message; then it pushes any commits the remote lacks, including ones an earlier cycle failed to push (skipping push if no `origin` remote exists). This keeps agent configuration version-controlled without manual effort.
 
 ### Shell PATH resolution at start
 

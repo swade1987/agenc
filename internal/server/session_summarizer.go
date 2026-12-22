@@ -1,15 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/odyssey/agenc/internal/boundedexec"
 	"github.com/odyssey/agenc/internal/claudebin"
 	"github.com/odyssey/agenc/internal/config"
 )
@@ -17,10 +17,6 @@ import (
 const (
 	// summarizerModel is the Claude model used for generating session descriptions.
 	summarizerModel = "claude-haiku-4-5-20251001"
-
-	// summarizerTimeout is the maximum time to wait for a single Claude CLI
-	// summarization call.
-	summarizerTimeout = 30 * time.Second
 
 	// summarizerMaxPromptLen is the maximum length of the user prompt to include
 	// in the summarization request. Longer prompts are truncated.
@@ -35,6 +31,10 @@ const (
 	// error the auto-summary loop logs.
 	summarizerMaxStderrLen = 500
 )
+
+// summarizerTimeout is the maximum time to wait for a single Claude CLI
+// summarization call. A variable so tests can shorten it.
+var summarizerTimeout = 30 * time.Second
 
 // generateSessionSummary calls Claude Haiku via the CLI to produce a short
 // description of what the user is working on, based on their first message.
@@ -56,14 +56,25 @@ func generateSessionSummary(ctx context.Context, agencDirpath string, configured
 	}
 	claudeBinary := resolved.Path
 
-	cmdCtx, cancel := context.WithTimeout(ctx, summarizerTimeout)
-	defer cancel()
-
 	// Wrap the user message so the model sees it as input to summarize,
 	// not as a conversation to respond to.
 	wrappedPrompt := "Generate a window title for this user request:\n\n" + truncated
 
-	cmd := exec.CommandContext(cmdCtx, claudeBinary,
+	// Pass OAuth token for authentication
+	oauthToken, err := config.ReadOAuthToken(agencDirpath)
+	if err != nil {
+		return "", fmt.Errorf("failed to read OAuth token: %w", err)
+	}
+	var env []string
+	if oauthToken != "" {
+		env = append(os.Environ(), "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	}
+
+	// Run from a temp directory as defense-in-depth: if --no-session-persistence
+	// is ever removed or broken, JSONL files won't land in a mission's project
+	// directory and trigger recursive re-summarization.
+	var stdout, stderr bytes.Buffer
+	err = boundedexec.RunWithEnv(ctx, summarizerTimeout, os.TempDir(), env, &stdout, &stderr, claudeBinary,
 		"--print",
 		"--model", summarizerModel,
 		"--system-prompt", systemPrompt,
@@ -72,34 +83,14 @@ func generateSessionSummary(ctx context.Context, agencDirpath string, configured
 		"--disable-slash-commands",
 		"-p", wrappedPrompt,
 	)
-
-	// Run from a temp directory as defense-in-depth: if --no-session-persistence
-	// is ever removed or broken, JSONL files won't land in a mission's project
-	// directory and trigger recursive re-summarization.
-	cmd.Dir = os.TempDir()
-
-	// Pass OAuth token for authentication
-	oauthToken, err := config.ReadOAuthToken(agencDirpath)
 	if err != nil {
-		return "", fmt.Errorf("failed to read OAuth token: %w", err)
-	}
-	if oauthToken != "" {
-		cmd.Env = append(os.Environ(), "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
-	}
-
-	// cmd.Stderr is left nil, so Output captures stderr into ExitError.Stderr.
-	output, err := cmd.Output()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			if stderr := summarizerStderr(exitErr.Stderr, oauthToken); stderr != "" {
-				return "", fmt.Errorf("claude CLI failed: %w: %s", err, stderr)
-			}
+		if text := summarizerStderr(stderr.Bytes(), oauthToken); text != "" {
+			return "", fmt.Errorf("claude CLI failed: %w: %s", err, text)
 		}
 		return "", fmt.Errorf("claude CLI failed: %w", err)
 	}
 
-	summary := strings.TrimSpace(string(output))
+	summary := strings.TrimSpace(stdout.String())
 	if summary == "" {
 		return "", fmt.Errorf("claude returned empty summary")
 	}

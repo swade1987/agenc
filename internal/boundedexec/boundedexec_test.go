@@ -88,3 +88,22 @@ func TestRun_ReportsAFailure(t *testing.T) {
 		t.Errorf("expected a failure with its output, got %q, %v", output, err)
 	}
 }
+
+func TestRunWithEnv(t *testing.T) {
+	t.Setenv("BOUNDEDEXEC_INHERITED", "inherited")
+	for name, tc := range map[string]struct {
+		env  []string
+		want string
+	}{
+		"a given environment replaces this process's": {env: []string{"GIVEN=given"}, want: "given:"},
+		"nil passes on this process's":                {env: nil, want: ":inherited"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout strings.Builder
+			err := RunWithEnv(context.Background(), time.Minute, t.TempDir(), tc.env, &stdout, nil, "/bin/sh", "-c", `printf '%s:%s' "$GIVEN" "$BOUNDEDEXEC_INHERITED"`)
+			if err != nil || stdout.String() != tc.want {
+				t.Errorf("got %q, %v, want %q", stdout.String(), err, tc.want)
+			}
+		})
+	}
+}

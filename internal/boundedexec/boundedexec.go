@@ -36,10 +36,17 @@ const (
 // A command that succeeds but leaves a process running counts as a success, and
 // that process is left alone.
 func Run(ctx context.Context, timeout time.Duration, dirpath string, stdout, stderr io.Writer, name string, args ...string) error {
+	return RunWithEnv(ctx, timeout, dirpath, nil, stdout, stderr, name, args...)
+}
+
+// RunWithEnv is Run with the command's whole environment given as "KEY=value"
+// entries. A nil env passes on this process's own.
+func RunWithEnv(ctx context.Context, timeout time.Duration, dirpath string, env []string, stdout, stderr io.Writer, name string, args ...string) error {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, name, args...)
 	cmd.Dir = dirpath
+	cmd.Env = env
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	// Setsid puts the command and everything it starts in one new process
