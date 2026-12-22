@@ -140,6 +140,42 @@ func TestDetachResolvesSessionFromCallingPane(t *testing.T) {
 	}
 }
 
+// TestDetachFromInsidePoolSaysWhy checks that a detach asked for from the pool
+// session itself is refused with a reason: the window is already where detach
+// would put it, so succeeding silently looks like a dead key.
+func TestDetachFromInsidePoolSaysWhy(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, paneID := setUpAttachableMission(t, srv, fake)
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"calling_pane":"`+paneID+`"}`))
+	req.SetPathValue("id", missionID)
+	err := srv.handleDetachMission(httptest.NewRecorder(), req)
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusConflict {
+		t.Fatalf("expected a 409, got %v", err)
+	}
+	if !strings.Contains(he.message, "already in the pool session 'pool'") {
+		t.Errorf("message does not say why: %q", he.message)
+	}
+}
+
+// TestDetachOfPoolOnlyMissionFromAnotherSessionSucceeds checks that detach
+// stays idempotent for a caller outside the pool.
+func TestDetachOfPoolOnlyMissionFromAnotherSessionSucceeds(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, _ := setUpAttachableMission(t, srv, fake)
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"tmux_session":"cockpit"}`))
+	req.SetPathValue("id", missionID)
+	if err := srv.handleDetachMission(httptest.NewRecorder(), req); err != nil {
+		t.Fatalf("expected a no-op success, got %v", err)
+	}
+}
+
 func TestDetachRequiresSessionOrPane(t *testing.T) {
 	srv := newIdleTimeoutTestServer(t)
 	fake := terminal.NewFake()

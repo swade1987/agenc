@@ -2987,6 +2987,13 @@ else
         env AGENC_CALLING_SESSION_NAME="${detach_caller_session}" \
         "${agenc_test}" mission detach "${detach_mission_short_id}"
 
+    # Asked for from the pool itself, the same no-op looks like a dead key, so
+    # it is refused with the reason.
+    run_test_output_contains "detach from inside the pool says why" \
+        "already in the pool session" \
+        env AGENC_CALLING_SESSION_NAME="${detach_pool_session}" \
+        "${agenc_test}" mission detach "${detach_mission_short_id}"
+
     # Unchanged behavior: when the caller's own session holds the window, that
     # is the session detach unlinks from.
     tmux link-window -d -a -s "%${detach_mission_pane}" -t "=${detach_caller_session}:"
