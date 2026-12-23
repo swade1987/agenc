@@ -62,8 +62,11 @@ func gitOutput(repoDirpath string, args ...string) (string, error) {
 // ForceUpdateRepo fetches from origin and resets the local default branch to
 // match the remote. This ensures the repo library clone is up-to-date before
 // copying into a mission's agent directory.
+//
+// --force lets a tag that moved upstream move here too. Without it git refuses
+// that one tag and fails the whole fetch, on every refresh from then on.
 func ForceUpdateRepo(repoDirpath string) error {
-	if _, err := gitOutput(repoDirpath, "fetch", "origin", "--tags"); err != nil {
+	if _, err := gitOutput(repoDirpath, "fetch", "origin", "--tags", "--force"); err != nil {
 		return stacktrace.Propagate(err, "failed to fetch '%s'", repoDirpath)
 	}
 
