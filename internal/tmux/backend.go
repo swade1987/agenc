@@ -56,6 +56,14 @@ func (b *Backend) sessionExists(sessionName string) bool {
 	return err == nil
 }
 
+// exactSession returns the target for exactly the named session, for commands
+// that take a window target, such as list-panes. The colon makes tmux read the
+// name as a session. Without it tmux tries the name as a window and then as the
+// start of another session's name, so a missing session is answered by another.
+func exactSession(sessionName string) string {
+	return "=" + sessionName + ":"
+}
+
 // EnsurePool creates the pool tmux session if it doesn't already exist.
 // The session is created detached with a single placeholder window that is
 // destroyed once real mission windows are added.
@@ -109,7 +117,7 @@ func (b *Backend) CreatePoolWindow(windowName, command string) (string, error) {
 		return "", err
 	}
 
-	target := fmt.Sprintf("=%s:", b.poolSessionName)
+	target := exactSession(b.poolSessionName)
 	windowTarget := fmt.Sprintf("%s:%s", b.poolSessionName, windowName)
 
 	// Pin allow-rename=off on the new window so shell-emitted OSC title escapes
@@ -161,7 +169,7 @@ func (b *Backend) KillOtherPanesInWindow(keepPaneID string) {
 
 	// List all panes in the window containing keepPaneID, within the pool session.
 	// We query all panes in the pool and filter by window_id to find siblings.
-	output, err := b.run("list-panes", "-s", "-t", "="+b.poolSessionName, "-F", "#{pane_id} #{window_id}")
+	output, err := b.run("list-panes", "-s", "-t", exactSession(b.poolSessionName), "-F", "#{pane_id} #{window_id}")
 	if err != nil {
 		return
 	}
@@ -202,7 +210,7 @@ func (b *Backend) KillOtherPanesInWindow(keepPaneID string) {
 // exist or the tmux command fails.
 func (b *Backend) PaneInSession(paneID, session string) bool {
 	target := "%" + paneID
-	output, err := b.run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_id}")
+	output, err := b.run("list-panes", "-s", "-t", exactSession(session), "-F", "#{pane_id}")
 	if err != nil {
 		return false
 	}
@@ -227,7 +235,7 @@ func (b *Backend) PaneExists(paneID string) bool {
 // does not parse are dropped. tmux returns PIDs in the same call, so withPIDs
 // is ignored.
 func (b *Backend) ListMissionPanes(withPIDs bool) ([]terminal.PaneInfo, error) {
-	output, err := b.run("list-panes", "-s", "-t", "="+b.poolSessionName, "-F", "#{pane_id} #{pane_pid}")
+	output, err := b.run("list-panes", "-s", "-t", exactSession(b.poolSessionName), "-F", "#{pane_id} #{pane_pid}")
 	if err != nil {
 		return nil, fmt.Errorf("tmux list-panes failed: %w", err)
 	}
@@ -292,9 +300,7 @@ const noSessionsMessage = "no current target"
 // error: what the session shows is then unknown.
 func SessionPaneIDs(session string) (map[string]bool, error) {
 	panes := make(map[string]bool)
-	// The colon makes tmux read the target as a session. list-panes takes a
-	// window target, so without it a missing session falls back to another one.
-	output, err := exec.Command("tmux", "list-panes", "-s", "-t", "="+session+":", "-F", "#{pane_id}").Output()
+	output, err := exec.Command("tmux", "list-panes", "-s", "-t", exactSession(session), "-F", "#{pane_id}").Output()
 	if err != nil {
 		stderr := tmuxStderr(err)
 		if stderr == noSessionsMessage || strings.HasPrefix(stderr, "can't find session: ") {
@@ -393,7 +399,7 @@ func findWindowIndex(output, paneID string) string {
 // have been changed by title reconciliation). When focus is set it then
 // switches focus to that window, best-effort.
 func (b *Backend) ShowWindow(paneID, session string, focus bool) error {
-	output, err := b.runCombined("link-window", "-d", "-a", "-s", "%"+paneID, "-t", "="+session+":")
+	output, err := b.runCombined("link-window", "-d", "-a", "-s", "%"+paneID, "-t", exactSession(session))
 	if err != nil {
 		return stacktrace.NewError("failed to link window by pane: %v (output: %s)", err, string(output))
 	}
@@ -408,13 +414,13 @@ func (b *Backend) ShowWindow(paneID, session string, focus bool) error {
 // Uses the pane ID to find the window index in the target session, which is
 // reliable even after title reconciliation renames the window.
 func (b *Backend) FocusWindow(paneID, session string) {
-	output, err := b.run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_id} #{window_index}")
+	output, err := b.run("list-panes", "-s", "-t", exactSession(session), "-F", "#{pane_id} #{window_index}")
 	if err != nil {
 		return
 	}
 	if idx := findWindowIndex(string(output), paneID); idx != "" {
 		//nolint:errcheck // best-effort
-		b.runCombined("select-window", "-t", fmt.Sprintf("%s:%s", session, idx))
+		b.runCombined("select-window", "-t", exactSession(session)+idx)
 	}
 }
 
@@ -423,7 +429,7 @@ func (b *Backend) FocusWindow(paneID, session string) {
 // changed by title reconciliation). The window continues to exist in the pool.
 func (b *Backend) HideWindow(paneID, session string) error {
 	// Find the window index in the target session that contains this pane
-	output, err := b.run("list-panes", "-s", "-t", "="+session, "-F", "#{pane_id} #{window_index}")
+	output, err := b.run("list-panes", "-s", "-t", exactSession(session), "-F", "#{pane_id} #{window_index}")
 	if err != nil {
 		return stacktrace.NewError("failed to list panes in session %s: %v", session, err)
 	}
@@ -432,7 +438,7 @@ func (b *Backend) HideWindow(paneID, session string) error {
 		return stacktrace.NewError("pane %s not found in session %s", paneID, session)
 	}
 
-	unlinkOutput, err := b.runCombined("unlink-window", "-t", fmt.Sprintf("%s:%s", session, windowIndex))
+	unlinkOutput, err := b.runCombined("unlink-window", "-t", exactSession(session)+windowIndex)
 	if err != nil {
 		return stacktrace.NewError("failed to unlink window: %v (output: %s)", err, string(unlinkOutput))
 	}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -231,5 +232,75 @@ func TestLinkedSessionsReportsAFailureWithoutStderr(t *testing.T) {
 	b.run = func(...string) ([]byte, error) { return nil, queryErr }
 	if _, err := b.LinkedSessions(); !errors.Is(err, queryErr) || errors.Is(err, terminal.ErrNoServer) {
 		t.Fatalf("want the query's own error and not ErrNoServer, got %v", err)
+	}
+}
+
+// tmuxWithOneSession answers like a tmux 3.8a server whose only session is
+// sessionName, with panes %5 and %6 in window 1, and records the commands that
+// change something. The rules for a target that names no session were measured
+// on a real server: "=name:" fails, "=name" falls back to another session, and
+// "name:" matches the start of a session's name.
+func tmuxWithOneSession(sessionName string, changes *[]string) func(args ...string) ([]byte, error) {
+	return func(args ...string) ([]byte, error) {
+		target := args[slices.Index(args, "-t")+1]
+		name, _, isSessionTarget := strings.Cut(target, ":")
+		exactName, isExact := strings.CutPrefix(name, "=")
+		if isSessionTarget && exactName != sessionName && (isExact || !strings.HasPrefix(sessionName, name)) {
+			return nil, fmt.Errorf("can't find session: %s", exactName)
+		}
+		if args[0] != "list-panes" {
+			*changes = append(*changes, strings.Join(args, " "))
+			return nil, nil
+		}
+		format := args[len(args)-1]
+		line := strings.NewReplacer("#{window_id}", "@2", "#{window_index}", "1", "#{pane_pid}", "123").Replace(format) + "\n"
+		return []byte(strings.ReplaceAll(line, "#{pane_id}", "%5") + strings.ReplaceAll(line, "#{pane_id}", "%6")), nil
+	}
+}
+
+// TestSessionLookupsNameTheExactSession runs each lookup when its session
+// exists, and when it is missing but another session's name starts the same way.
+// The missing session must never be answered, or changed, through the other one.
+func TestSessionLookupsNameTheExactSession(t *testing.T) {
+	const session = "work"
+	tests := []struct {
+		name string
+		// lookup reports whether the backend says it found the session.
+		lookup func(b *Backend) bool
+		// silent marks a best-effort call that reports nothing, so only what it
+		// changes can show a wrong answer.
+		silent bool
+		// wantChanges is what the lookup changes when the session exists.
+		wantChanges []string
+	}{
+		{"PaneInSession", func(b *Backend) bool { return b.PaneInSession("5", session) }, false, nil},
+		{"ListMissionPanes", func(b *Backend) bool {
+			panes, err := b.ListMissionPanes(true)
+			return err == nil && len(panes) == 2
+		}, false, nil},
+		{"HideWindow", func(b *Backend) bool { return b.HideWindow("5", session) == nil }, false,
+			[]string{"unlink-window -t =work:1"}},
+		{"FocusWindow", func(b *Backend) bool { b.FocusWindow("5", session); return false }, true,
+			[]string{"select-window -t =work:1"}},
+		{"KillOtherPanesInWindow", func(b *Backend) bool { b.KillOtherPanesInWindow("5"); return false }, true,
+			[]string{"kill-pane -t %6"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var changes []string
+			b := NewBackend(session, testLogger{}) // the pool lookups ask about this session too
+			b.run = tmuxWithOneSession(session, &changes)
+			b.runCombined = b.run
+			if found := test.lookup(b); found == test.silent || !slices.Equal(changes, test.wantChanges) {
+				t.Errorf("session exists: found %v, changed %v, want %v", found, changes, test.wantChanges)
+			}
+
+			changes = nil
+			b.run = tmuxWithOneSession("workshop", &changes)
+			b.runCombined = b.run
+			if found := test.lookup(b); found || len(changes) != 0 {
+				t.Errorf("session missing: another session answered (found %v, changed %v)", found, changes)
+			}
+		})
 	}
 }
