@@ -172,6 +172,7 @@ The server runs fourteen concurrent background goroutines, plus a fifteenth in t
 **8. Repo update worker** (`internal/server/repo_update_worker.go`)
 - Processes update requests from a buffered channel (fed by the repo update loop and push-event handler)
 - For each request: captures HEAD before update, runs `ForceUpdateRepo`, compares HEAD after
+- **A refresh that keeps failing is reported after two hours** (`internal/server/repo_update_failures.go`), as `repo.update_failing` with git's own output. It uses the same `fetchFailureGrace` and clock as the writeable-copy fetch notice below, counts a first clone that keeps failing too, and posts once until a refresh succeeds. The run is kept in memory, so a server restart starts the two hours again
 - If HEAD changed (or first clone), reads the repo's `postUpdateHook` from config and runs it via `sh -c` in the repo library directory
 - Hook timeout: hard limit of 30 minutes; WARN logs emitted at fixed intervals after a grace period
 - Every git command and hook here runs through `internal/boundedexec`, so one that hangs is ended at its timeout with everything it started, and the worker goes on to the next repo
@@ -523,7 +524,7 @@ Mission lifecycle: directory creation, repo copying, and Claude process spawning
 - `claude_args.go` — `MergeClaudeArgs`, which assembles a mission's argv from the `claudeArgs` config chain and its own passthrough args
 - `claude_passthrough_args.go` — the verbatim-argv passthrough channel: the warnings for flags that disable part of AgenC, and the display rendering for `mission inspect`
 - `claude_env.go` — the per-mission environment channel: `ParseMissionEnvAssignments` (NAME=VALUE parsing), `ValidateMissionEnv` (the server-side guard, including the refusal of names in `config.ProtectedEnvVars`), `MissionEnvToAssignments` (the sorted entries) and `FormatMissionEnv` (the `mission inspect` line)
-- `repo.go` — git repository operations: `CopyRepo`/`CopyAgentDir` (APFS copy-on-write clones via `/bin/cp -c -p` on macOS, degrading per-file to plain copies on non-cloneable filesystems, with `rsync -a` running only when cp errors), `ForceUpdateRepo` (fetch + reset to remote default branch), `ParseRepoReference`/`ParseGitHubRemoteURL` (handle shorthand, canonical, SSH, and HTTPS URL formats), `EnsureRepoClone` and the server's first clone both go through `CloneIntoPlace` (clones into a temporary sibling directory `.<leaf>.clone-<random>`, renamed into place only on success, so the library path never holds a partial clone; the repo-library walkers skip dot-named entries; cancellable by context, and without a terminal on stdin git runs in its own process group so a cancel kills its helpers too), `DetectPreferredProtocol` (infers SSH vs HTTPS from existing repos)
+- `repo.go` — git repository operations: `CopyRepo`/`CopyAgentDir` (APFS copy-on-write clones via `/bin/cp -c -p` on macOS, degrading per-file to plain copies on non-cloneable filesystems, with `rsync -a` running only when cp errors), `ForceUpdateRepo` (fetch + reset to remote default branch; a tag that moved upstream moves here too), `ParseRepoReference`/`ParseGitHubRemoteURL` (handle shorthand, canonical, SSH, and HTTPS URL formats), `EnsureRepoClone` and the server's first clone both go through `CloneIntoPlace` (clones into a temporary sibling directory `.<leaf>.clone-<random>`, renamed into place only on success, so the library path never holds a partial clone; the repo-library walkers skip dot-named entries; cancellable by context, and without a terminal on stdin git runs in its own process group so a cancel kills its helpers too), `DetectPreferredProtocol` (infers SSH vs HTTPS from existing repos)
 
 ### `internal/claudeconfig/`
 
@@ -897,7 +898,7 @@ Failure Modes
 
 **Wrapper crashes or is killed.** Claude continues running as an orphaned process (it is a child process, but not monitored). The PID file becomes stale. The heartbeat stops updating, so the server drops the mission from its repo sync set once the heartbeat goes stale. A subsequent `agenc mission stop` will detect the stale PID.
 
-**Repo fetch fails.** The server logs the error and moves on to the next repo. The failed repo retries on the next 60-second cycle. Missions already running are unaffected since they have their own copy.
+**Repo fetch fails.** The server logs the error and moves on to the next repo. The failed repo retries on the next 60-second cycle, and one that has kept failing for two hours raises a notification. Missions already running are unaffected since they have their own copy.
 
 **Database is locked.** SQLite is configured with max connections = 1. Only the server process accesses the database, so contention is limited to concurrent HTTP request handlers. If a long-running transaction blocks others, they wait (SQLite's default busy timeout applies).
 

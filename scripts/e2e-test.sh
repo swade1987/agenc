@@ -2892,6 +2892,53 @@ sleep 1
 rm -rf "${bulk_scratch_dirpath}"
 
 echo ""
+echo "--- Library refresh (requires server) ---"
+
+# A release tag re-pointed upstream once made every refresh of that repo fail,
+# with only the server log saying so. The library copy is made by hand from a
+# throwaway repo, so the real refresh loop fetches from this machine. A refresh
+# that keeps failing is reported after 2 hours, which
+# internal/server/repo_update_failures_test.go covers.
+moved_tag_scratch_dirpath="$(mktemp -d -t agenc-e2e-moved-tag-XXXXXX)"
+moved_tag_source_dirpath="${moved_tag_scratch_dirpath}/source"
+moved_tag_repo="github.com/e2e-moved-tag/moved-tag"
+moved_tag_library_dirpath="${test_env_path}/repos/${moved_tag_repo}"
+git init -q -b main "${moved_tag_source_dirpath}"
+git -C "${moved_tag_source_dirpath}" config user.email "e2e@example.com"
+git -C "${moved_tag_source_dirpath}" config user.name "e2e"
+git -C "${moved_tag_source_dirpath}" config commit.gpgsign false
+git -C "${moved_tag_source_dirpath}" commit -q --allow-empty -m "first"
+git -C "${moved_tag_source_dirpath}" tag --no-sign v1.0.0
+mkdir -p "$(dirname "${moved_tag_library_dirpath}")"
+git clone -q "${moved_tag_source_dirpath}" "${moved_tag_library_dirpath}"
+git -C "${moved_tag_source_dirpath}" commit -q --allow-empty -m "second"
+git -C "${moved_tag_source_dirpath}" tag --no-sign --force v1.0.0 >/dev/null
+moved_tag_want="$(git -C "${moved_tag_source_dirpath}" rev-parse HEAD)"
+"${agenc_test}" server start >/dev/null 2>&1 || true
+"${agenc_test}" config repoConfig set "${moved_tag_repo}" --always-synced=true >/dev/null 2>&1 || true
+total=$((total + 1))
+printf "  %-50s " "a repo refreshes after a tag moves upstream..."
+moved_tag_deadline=$((SECONDS + 150)) # the loop runs every 60 seconds
+moved_tag_head=""
+while [ "${SECONDS}" -lt "${moved_tag_deadline}" ]; do
+    moved_tag_head="$(git -C "${moved_tag_library_dirpath}" rev-parse HEAD)"
+    if [ "${moved_tag_head}" = "${moved_tag_want}" ]; then
+        break
+    fi
+    sleep 1
+done
+moved_tag_got="$(git -C "${moved_tag_library_dirpath}" rev-parse v1.0.0)"
+if [ "${moved_tag_head}" = "${moved_tag_want}" ] && [ "${moved_tag_got}" = "${moved_tag_want}" ]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (HEAD ${moved_tag_head}, tag ${moved_tag_got}, expected ${moved_tag_want})"
+    failed=$((failed + 1))
+fi
+"${agenc_test}" config repoConfig rm "${moved_tag_repo}" >/dev/null 2>&1 || true
+rm -rf "${moved_tag_library_dirpath}" "${moved_tag_scratch_dirpath}"
+
+echo ""
 echo "--- Mission detach across tmux sessions (requires server + tmux) ---"
 
 # Regression (agenc-vurk): detach must find the mission's window wherever it is

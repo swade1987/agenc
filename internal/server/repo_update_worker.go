@@ -69,8 +69,10 @@ func (s *Server) processRepoUpdate(ctx context.Context, req repoUpdateRequest) {
 
 	if err := mission.ForceUpdateRepo(repoDirpath); err != nil {
 		s.logger.Printf("Repo update: failed to update '%s': %v", req.repoName, err)
+		s.reportRepoUpdateFailure(req.repoName, err)
 		return
 	}
+	s.forgetRepoUpdateFailures(req.repoName)
 
 	// Capture HEAD after update
 	headAfter, _ := mission.GetHEAD(repoDirpath)

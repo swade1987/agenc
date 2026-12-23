@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mieubrisse/stacktrace"
+
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
 	"github.com/odyssey/agenc/internal/mission"
@@ -93,6 +95,7 @@ func (s *Server) runRepoUpdateCycle(ctx context.Context) {
 
 		if err := s.ensureRepoCloned(ctx, repoName, cloneURL); err != nil {
 			s.logger.Printf("Repo update: clone failed for '%s': %v", repoName, err)
+			s.reportRepoUpdateFailure(repoName, err)
 			continue
 		}
 
@@ -109,8 +112,8 @@ func (s *Server) runRepoUpdateCycle(ctx context.Context) {
 
 // ensureRepoCloned clones the repo if it doesn't already exist, through
 // mission.CloneIntoPlace so the library path never holds a partial clone.
-// Unlike mission.EnsureRepoClone, git's output is captured and logged when the
-// clone fails, never printed.
+// Unlike mission.EnsureRepoClone, git's output is captured and returned in the
+// error when the clone fails, never printed.
 func (s *Server) ensureRepoCloned(ctx context.Context, repoName string, cloneURL string) error {
 	cloneDirpath, err := mission.LibraryRepoDirpath(s.agencDirpath, repoName)
 	if err != nil {
@@ -125,8 +128,7 @@ func (s *Server) ensureRepoCloned(ctx context.Context, repoName string, cloneURL
 
 	var output bytes.Buffer
 	if err := mission.CloneIntoPlace(ctx, cloneDirpath, cloneURL, gitOperationTimeout, &output); err != nil {
-		s.logger.Printf("Repo update: git clone output for '%s': %s", repoName, strings.TrimSpace(output.String()))
-		return err
+		return stacktrace.Propagate(err, "git clone failed: %s", strings.TrimSpace(output.String()))
 	}
 
 	s.logger.Printf("Repo update: cloned '%s' from %s", repoName, cloneURL)
