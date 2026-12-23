@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.2](https://github.com/swade1987/agenc/compare/v1.1.1...v1.1.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **detach:** say when the terminal could not be asked what is shown ([#155](https://github.com/swade1987/agenc/issues/155)) ([e70f853](https://github.com/swade1987/agenc/commit/e70f853bb120f822d50d504efe9705a414b94443))
+* **hooks:** turn the git hooks on when Claude starts in a fresh clone ([#151](https://github.com/swade1987/agenc/issues/151)) ([fd335e6](https://github.com/swade1987/agenc/commit/fd335e6e508fcd61cfa32457d92483bec7a2b36d))
+* **rex:** let a server started from a Rex tab see every session ([#154](https://github.com/swade1987/agenc/issues/154)) ([699eefa](https://github.com/swade1987/agenc/commit/699eefaa6c16ec5714d363384217d5f700ebf48c))
+* **server:** keep refreshing a repo when a tag has moved upstream ([#153](https://github.com/swade1987/agenc/issues/153)) ([104b2b4](https://github.com/swade1987/agenc/commit/104b2b49cd89a3df995c1068c26d5ce83303f375))
+
 ## 1.1.1 (2026-12-23)
 
 
