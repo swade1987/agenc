@@ -12,7 +12,7 @@ Breaking Changes
 
 *Shipped in v1.1.1.*
 
-In v1.1.0, a key pressed on a second Mac opened the mission's tab on the Mac that runs AgenC, but the app stayed where it was and said "Go to Session could not be completed". The app now goes to the tab.
+In v1.1.0, starting or attaching a mission with a key on a second Mac opened the mission's tab on the Mac that runs AgenC, but the app stayed where it was and said "Go to Session could not be completed". The app now goes to the tab. Until you have done both steps below, it stays where it is.
 
 **Migration:** after `brew upgrade agenc` on both Macs, restart the server on the Mac that runs AgenC, then rewrite the keys on the second Mac:
 
@@ -21,7 +21,7 @@ agenc server restart   # on the Mac that runs AgenC
 agenc rex inject       # on the second Mac
 ```
 
-If you use Rex on one Mac only, no step is needed.
+Coming from a version before v1.1.0, running `agenc rex inject` once covers this entry and the next. If you use Rex on one Mac only, no step is needed.
 
 ### Keys pressed on a second Mac need `agenc rex inject` run there again
 
