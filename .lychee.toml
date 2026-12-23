@@ -24,6 +24,10 @@ exclude = [
   # The compare links release-please writes into CHANGELOG.md. The newest one points at a tag that
   # merging the release pull request creates, so it is a 404 while that pull request is open.
   '^https://github\.com/swade1987/agenc/compare/',
+  # The commit links release-please writes into CHANGELOG.md. They point at commits on main, which do
+  # not change, and GitHub sometimes answers 503 for them, which failed pull requests that had
+  # touched none of them (#113).
+  '^https://github\.com/swade1987/agenc/commit/[0-9a-f]{40}$',
 ]
 
 # Dated records at the top of docs/, which the workflow's 'docs/*.md' would otherwise pick up.
