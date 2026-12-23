@@ -23,7 +23,7 @@ Download the files
 Set the version you want and your machine's operating system and architecture. On Linux, `uname -m` prints `x86_64` for `amd64` and `aarch64` for `arm64`. On macOS, `sysctl -n hw.optional.arm64` prints `1` on Apple silicon (`arm64`), and anything else (`0` or an error) means Intel (`amd64`). On macOS, do not use `uname -m`, because it prints `x86_64` in a terminal running under Rosetta.
 
 ```sh
-VERSION=0.18.0
+VERSION=1.1.2
 OS=linux      # or darwin
 ARCH=amd64    # or arm64
 ARCHIVE="agenc_${VERSION}_${OS}_${ARCH}.tar.gz"
