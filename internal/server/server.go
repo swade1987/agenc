@@ -101,6 +101,11 @@ type Server struct {
 	fetchFailuresMu sync.Mutex
 	fetchFailures   map[string]fetchFailureRun
 
+	// repoUpdateFailures records, per library repo, the current run of failed
+	// refreshes. See repo_update_failures.go. In-memory for the same reason.
+	repoUpdateFailuresMu sync.Mutex
+	repoUpdateFailures   map[string]repoUpdateFailure
+
 	// syncPasses records, per writeable copy, when a sync pass last ended, and
 	// runningSyncPasses when each one in progress started, for the watchdog that
 	// notices when passes stop. See writeable_copies_watchdog.go. In-memory for the same

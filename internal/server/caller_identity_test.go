@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -137,6 +138,91 @@ func TestDetachResolvesSessionFromCallingPane(t *testing.T) {
 	}
 	if !fake.PaneInSession(paneID, "other") {
 		t.Error("expected the window to stay in 'other', which the caller is not in")
+	}
+}
+
+// TestDetachFromInsidePoolSaysWhy checks that a detach asked for from the pool
+// session itself is refused with a reason: the window is already where detach
+// would put it, so succeeding silently looks like a dead key.
+func TestDetachFromInsidePoolSaysWhy(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, paneID := setUpAttachableMission(t, srv, fake)
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"calling_pane":"`+paneID+`"}`))
+	req.SetPathValue("id", missionID)
+	err := srv.handleDetachMission(httptest.NewRecorder(), req)
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusConflict {
+		t.Fatalf("expected a 409, got %v", err)
+	}
+	if !strings.Contains(he.message, "already in the pool session 'pool'") {
+		t.Errorf("message does not say why: %q", he.message)
+	}
+}
+
+// TestDetachOfPoolOnlyMissionFromAnotherSessionSucceeds checks that detach
+// stays idempotent for a caller outside the pool.
+func TestDetachOfPoolOnlyMissionFromAnotherSessionSucceeds(t *testing.T) {
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, _ := setUpAttachableMission(t, srv, fake)
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"tmux_session":"cockpit"}`))
+	req.SetPathValue("id", missionID)
+	if err := srv.handleDetachMission(httptest.NewRecorder(), req); err != nil {
+		t.Fatalf("expected a no-op success, got %v", err)
+	}
+}
+
+// detachWithFailedQuery detaches a mission shown in the caller's own session
+// "cockpit" while the backend's LinkedSessions fails with queryErr.
+func detachWithFailedQuery(t *testing.T, queryErr error) (*httptest.ResponseRecorder, error) {
+	t.Helper()
+	srv := newIdleTimeoutTestServer(t)
+	fake := terminal.NewFake()
+	srv.terminal = fake
+	missionID, paneID := setUpAttachableMission(t, srv, fake)
+	if err := fake.ShowWindow(paneID, "cockpit", true); err != nil {
+		t.Fatalf("failed to show the window: %v", err)
+	}
+	fake.Err["LinkedSessions"] = queryErr
+
+	req := httptest.NewRequest("POST", "/missions/"+missionID+"/detach", strings.NewReader(`{"tmux_session":"cockpit"}`))
+	req.SetPathValue("id", missionID)
+	rec := httptest.NewRecorder()
+	return rec, srv.handleDetachMission(rec, req)
+}
+
+// TestDetachReportsAFailedQuery checks that when a live terminal cannot say
+// which sessions show the window, detach fails with the reason instead of
+// claiming a success that moved nothing. It must not tell the caller, whose own
+// session shows the window, that this session is the pool.
+func TestDetachReportsAFailedQuery(t *testing.T) {
+	rec, err := detachWithFailedQuery(t, errors.New("query failed"))
+	var he *httpError
+	if !errors.As(err, &he) || he.status != http.StatusInternalServerError {
+		t.Fatalf("expected a 500, got %v (body %q)", err, rec.Body.String())
+	}
+	if !strings.Contains(he.message, "could not ask the terminal") || !strings.Contains(he.message, "query failed") {
+		t.Errorf("message does not say why: %q", he.message)
+	}
+	if strings.Contains(he.message, "pool") {
+		t.Errorf("message names the pool: %q", he.message)
+	}
+}
+
+// TestDetachWithNoTerminalServerSucceeds checks that detach stays a silent
+// success when no terminal server is running: no session can show the window.
+func TestDetachWithNoTerminalServerSucceeds(t *testing.T) {
+	rec, err := detachWithFailedQuery(t, fmt.Errorf("%w: no socket", terminal.ErrNoServer))
+	if err != nil {
+		t.Fatalf("expected a no-op success, got %v", err)
+	}
+	if !strings.Contains(rec.Body.String(), `"detached"`) {
+		t.Errorf("unexpected response: %q", rec.Body.String())
 	}
 }
 
@@ -310,17 +396,21 @@ func TestCreateMission_ReportsTerminalLocation(t *testing.T) {
 	fake := terminal.NewFake()
 	fake.LocationSessionID = "session:s1"
 	fake.LocationWindowID = "window:w1"
+	fake.LocationTabIndex = 4
 	resp := createWithCallerPane(t, fake, func(p string) string {
 		return `{"calling_pane":"` + p + `","no_focus":true}`
 	})
-	if resp.TerminalSessionID != "session:s1" || resp.TerminalWindowID != "window:w1" {
-		t.Errorf("got location %q/%q", resp.TerminalSessionID, resp.TerminalWindowID)
+	if resp.TerminalSessionID != "session:s1" || resp.TerminalWindowID != "window:w1" || resp.TerminalTabIndex != 4 {
+		t.Errorf("got location %q/%q tab %d", resp.TerminalSessionID, resp.TerminalWindowID, resp.TerminalTabIndex)
 	}
 	if resp.TmuxPane == nil || *resp.TmuxPane == "" {
 		t.Fatalf("expected tmux_pane in the response")
 	}
 	if fake.LocationAskedPane != *resp.TmuxPane {
 		t.Errorf("WindowLocation asked about pane %q, want the new mission's pane %q", fake.LocationAskedPane, *resp.TmuxPane)
+	}
+	if resp.NotShown {
+		t.Error("the window is shown but not_shown was true")
 	}
 }
 
@@ -334,6 +424,9 @@ func TestCreateMission_ShowWindowFailureHasNoTerminalLocation(t *testing.T) {
 	if resp.TerminalSessionID != "" || resp.TerminalWindowID != "" {
 		t.Errorf("window stayed in the pool but location %q/%q was reported", resp.TerminalSessionID, resp.TerminalWindowID)
 	}
+	if !resp.NotShown {
+		t.Error("window stayed in the pool but not_shown was false")
+	}
 }
 
 func TestCreateMission_HeadlessHasNoTerminalLocation(t *testing.T) {
@@ -345,6 +438,21 @@ func TestCreateMission_HeadlessHasNoTerminalLocation(t *testing.T) {
 	})
 	if resp.TerminalSessionID != "" || resp.TerminalWindowID != "" {
 		t.Errorf("headless create reported location %q/%q", resp.TerminalSessionID, resp.TerminalWindowID)
+	}
+	if resp.NotShown {
+		t.Error("a headless create asks for no session, so not_shown must be false")
+	}
+}
+
+// A calling pane the backend cannot place leaves the mission in the pool, and
+// the response must say so.
+func TestCreateMission_UnplaceableCallerIsNotShown(t *testing.T) {
+	fake := terminal.NewFake()
+	resp := createWithCallerPaneAfterSetup(t, fake, func(p string) string {
+		return `{"calling_pane":"` + p + `","no_focus":true}`
+	}, func() { fake.Err["SessionOfPane"] = errors.New("not found") })
+	if !resp.NotShown {
+		t.Error("the caller's session could not be resolved but not_shown was false")
 	}
 }
 
@@ -400,6 +508,7 @@ func TestAttachMission_ReportsTerminalLocation(t *testing.T) {
 	fake := terminal.NewFake()
 	fake.LocationSessionID = "session:s1"
 	fake.LocationWindowID = "window:w1"
+	fake.LocationTabIndex = 4
 	rec, paneID, err := attachWithCallerPane(t, fake, nil)
 	if err != nil {
 		t.Fatalf("attach failed: %v", err)
@@ -408,8 +517,8 @@ func TestAttachMission_ReportsTerminalLocation(t *testing.T) {
 	if resp.Status != "attached" {
 		t.Errorf("status = %q, want attached", resp.Status)
 	}
-	if resp.TerminalSessionID != "session:s1" || resp.TerminalWindowID != "window:w1" {
-		t.Errorf("got location %q/%q", resp.TerminalSessionID, resp.TerminalWindowID)
+	if resp.TerminalSessionID != "session:s1" || resp.TerminalWindowID != "window:w1" || resp.TerminalTabIndex != 4 {
+		t.Errorf("got location %q/%q tab %d", resp.TerminalSessionID, resp.TerminalWindowID, resp.TerminalTabIndex)
 	}
 	if fake.LocationAskedPane != paneID {
 		t.Errorf("WindowLocation asked about pane %q, want the mission's pane %q", fake.LocationAskedPane, paneID)

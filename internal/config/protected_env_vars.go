@@ -108,7 +108,7 @@ const ClaudeConfigDirEnvVar = "CLAUDE_CONFIG_DIR"
 //   - A name written only in a file that is neither non-test Go nor .sh — any
 //     other file at all. Today that includes the Makefile (whose agenc-test
 //     wrapper exports AGENC_DIRPATH and AGENC_TEST_ENV), the extensionless
-//     shell scripts under .githooks/ and scripts/hooks/, and the embedded
+//     shell script .githooks/pre-commit, and the embedded
 //     mission prompts in internal/claudeconfig (prime_content.md,
 //     prime_preamble.md, adjutant_claude.md), which tell a mission's agent to
 //     read $AGENC_DIRPATH and $AGENC_MISSION_UUID.

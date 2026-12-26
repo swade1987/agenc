@@ -104,15 +104,16 @@ mkdir -p "$target/.git" && touch "$target/loser"`)
 	}
 }
 
-// A failed clone logs git's output rather than printing it, and queues no hook.
-func TestEnsureRepoCloned_FailureLogsOutput(t *testing.T) {
-	s, logBuf := newCloneTestServer(t)
+// A failed clone returns git's output rather than printing it, and queues no hook.
+func TestEnsureRepoCloned_FailureReturnsOutput(t *testing.T) {
+	s, _ := newCloneTestServer(t)
 	installServerFakeGit(t, `echo "fatal: no such repo here" >&2; exit 128`)
-	if err := s.ensureRepoCloned(context.Background(), testServerCloneRepoName, "file:///nonexistent"); err == nil {
+	err := s.ensureRepoCloned(context.Background(), testServerCloneRepoName, "file:///nonexistent")
+	if err == nil {
 		t.Fatal("ensureRepoCloned succeeded when git failed")
 	}
-	if !strings.Contains(logBuf.String(), "fatal: no such repo here") {
-		t.Errorf("log = %q, want git's output", logBuf.String())
+	if !strings.Contains(err.Error(), "fatal: no such repo here") {
+		t.Errorf("error = %q, want git's output", err)
 	}
 	finalDirpath := config.GetRepoDirpath(s.agencDirpath, testServerCloneRepoName)
 	if leftover := serverCloneTempEntries(t, filepath.Dir(finalDirpath)); len(leftover) != 0 {

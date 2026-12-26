@@ -519,6 +519,18 @@ To help the user resolve a writeable-copy conflict:
    half-finished rebase gets left behind. Marking the notification as read is
    purely cosmetic — it does not control the loop.
 
+### Library refresh notifications
+
+- `repo.update_failing` — the server has been unable to refresh a repo's library
+  copy for more than 2 hours, or to clone it in the first place. New missions
+  are copied from the library, so they may start from old code. The body quotes
+  git. A machine that was only offline needs nothing; otherwise the cause is
+  usually expired credentials or a remote that was moved, renamed or deleted.
+  The refresh is retried every minute, and nothing announces the recovery.
+
+This is about the library copy, not a writeable copy, so a repo that has both
+can raise this and `writeable_copy.fetch_failing` for the same outage.
+
 ### What writeable copies are for
 
 A writeable copy is an additional clone of a repo at a path the user chooses

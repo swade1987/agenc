@@ -56,7 +56,7 @@ agenc config set terminalBackend rex   # on the second Mac
 agenc rex inject                       # on the second Mac
 ```
 
-When a key is pressed in a tab whose session lives on another Rex server, AgenC runs `agenc rex palette` or `agenc rex dispatch` on that server rather than locally, so the command palette and every palette command act on the missions there. Those keys open AgenC's fzf pickers in place of the native ones. This assumes `agenc` is installed at the same path on both Macs, as Homebrew does. If a key fails from the second Mac, for example Detach Mission pressed in a tab with no mission, its error is not shown there.
+When a key is pressed in a tab whose session lives on another Rex server, AgenC runs its command on that server rather than locally, so the command palette and every palette command act on the missions there. The keys otherwise work as they do on the Mac that runs AgenC: you get the same pickers, starting or attaching a mission asks the app to move to its tab, and a key that fails says why. This assumes `agenc` is installed at the same path on both Macs, as Homebrew does. After upgrading AgenC, run `agenc rex inject` on the second Mac again.
 
 Where a mission's tab lives
 ---------------------------
@@ -70,6 +70,8 @@ flowchart TB
     P -->|"Attach Mission"| Y
     Y -->|"Detach Mission"| P
 ```
+
+Work in a session of your own, not in the pool: "Detach Mission" pressed in the pool has nowhere to move the tab, so it says the mission is already there.
 
 You can rename the pool session: AgenC recognises it by its Rex session ID, not its name. If you close it, AgenC makes a new one, named `agenc-pool` again.
 

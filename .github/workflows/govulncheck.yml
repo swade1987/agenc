@@ -19,9 +19,9 @@ concurrency:
 jobs:
   govulncheck:
     name: govulncheck
-    # macOS, like make check: some packages build only for darwin, and the
-    # standard library's advisories depend on the target OS.
-    runs-on: macos-latest
+    # Linux, unlike make check: macOS runners were often unavailable, so the
+    # scan never started. The scan still targets macOS, set in the last step.
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,5 +34,9 @@ jobs:
           go-version-file: go.mod
 
       # make vulncheck installs the govulncheck version pinned in the Makefile.
+      # GOOS and GOARCH keep the scan on the macOS build, because the advisories
+      # that apply and the files that are read both depend on the target. Go turns
+      # cgo off for another OS, which matches how the release archives and the
+      # Homebrew formula are built.
       - name: Run govulncheck
-        run: make vulncheck
+        run: make vulncheck VULNCHECK_ENV="GOOS=darwin GOARCH=arm64"

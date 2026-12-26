@@ -85,7 +85,7 @@ setup:
 	@if git rev-parse --git-dir >/dev/null 2>&1; then \
 		current=$$(git config core.hooksPath 2>/dev/null); \
 		if [ "$$current" != ".githooks" ]; then \
-			git config core.hooksPath .githooks; \
+			git config core.hooksPath .githooks && \
 			echo "Git hooks configured (.githooks/)"; \
 		fi; \
 	fi
@@ -109,11 +109,14 @@ $(GOVULNCHECK):
 # pre-commit hook runs: it downloads the vulnerability database, and a newly
 # published advisory would otherwise block every local commit. CI runs it on
 # every pull request, on main, and weekly (.github/workflows/govulncheck.yml).
+# VULNCHECK_ENV sets variables for the scan alone, such as GOOS=darwin to scan the
+# macOS build from Linux: set for the whole target, they would also apply to
+# genprime and the govulncheck install, whose binaries must run on this machine.
 vulncheck: genprime $(GOVULNCHECK)
 	@echo "Running govulncheck..."
 	@# govulncheck runs `go list` from PATH. Point it, and GOROOT, at the toolchain
 	@# GOTOOLCHAIN selects, or a newer go on PATH answers and the scan fails.
-	@root="$$(go env GOROOT)"; GOROOT="$$root" PATH="$$root/bin:$$PATH" "$(GOVULNCHECK)" ./...
+	@root="$$(go env GOROOT)"; GOROOT="$$root" PATH="$$root/bin:$$PATH" $(VULNCHECK_ENV) "$(GOVULNCHECK)" ./...
 	@echo "✓ Vulncheck OK"
 
 # Formats with the gofmt of the pinned toolchain, the one `make check` and CI use.
@@ -122,6 +125,7 @@ fmt:
 
 check: setup genprime tools
 	@scripts/pre-commit-hook-test.sh
+	@scripts/enable-git-hooks-test.sh
 	@echo "Checking module tidiness..."
 	@go mod tidy
 	@dirty=$$(git diff -- go.mod go.sum); \

@@ -23,11 +23,12 @@
 # `make rex-smoke`, which refuses to run unless a block finds the stand-in.
 #
 # It uses the isolated test environment (_test-env, created with `make
-# test-env` if missing) with terminalBackend: rex, and touches only the two Rex
+# test-env` if missing) with terminalBackend: rex, and touches only the three Rex
 # sessions labelled with this test env's namespace hash:
 #   agenc-<ns>       the caller session (where the user "is")
 #   agenc-<ns>-pool  AgenC's pool session (agenc-<ns>-pool-renamed during 6e)
-# Every other Rex session is left alone. Cleanup kills only those two, by the
+#   agenc-<ns>-other the session the server is restarted from in 6f
+# Every other Rex session is left alone. Cleanup kills only those, by the
 # ID that carries the exact label. Run `make test-env-clean` afterwards.
 #
 # The CLI runs inside a block of the caller session through `rex run -s
@@ -191,10 +192,12 @@ fi
 caller_label="agenc-${ns}"
 pool_label="agenc-${ns}-pool"
 renamed_pool_label="${pool_label}-renamed"
+other_label="${caller_label}-other"
 work_dirpath="$(mktemp -d "${TMPDIR:-/tmp}/rex-smoke.XXXXXX")"
 mission_id=""
 mission2_id=""
 headless_id=""
+tab_mission_id=""
 caller_id=""
 timeouts_filepath="${work_dirpath}/timeouts"
 : > "${timeouts_filepath}"
@@ -233,7 +236,7 @@ cleanup() {
     # The summary has already counted the run's timeouts.
     timeouts_filepath="${timeouts_filepath}.cleanup"
     local m
-    for m in "${mission_id}" "${mission2_id}" "${headless_id}"; do
+    for m in "${mission_id}" "${mission2_id}" "${headless_id}" "${tab_mission_id}"; do
         [ -n "${m}" ] && { agenct mission stop "${m}" >/dev/null 2>&1 || true; }
     done
     # Side Draft deliberately keeps its draft file; this run's mission is new,
@@ -241,7 +244,7 @@ cleanup() {
     if [ -n "${short2:-}" ]; then rm -f "${TMPDIR:-/tmp}"/agenc-draft-"${short2}"-*.md; fi
     agenct server stop >/dev/null 2>&1 || true
     local label id
-    for label in "${caller_label}" "${pool_label}" "${renamed_pool_label}"; do
+    for label in "${caller_label}" "${pool_label}" "${renamed_pool_label}" "${other_label}"; do
         for id in $(session_id_for_label "${label}"); do
             rexc kill "${id}" >/dev/null && echo "killed Rex session ${label} (${id})"
         done
@@ -258,7 +261,7 @@ cleanup() {
 trap cleanup EXIT
 
 # Leftovers from an earlier run carry this namespace's labels, so they are ours.
-for label in "${caller_label}" "${pool_label}" "${renamed_pool_label}"; do
+for label in "${caller_label}" "${pool_label}" "${renamed_pool_label}" "${other_label}"; do
     for id in $(session_id_for_label "${label}"); do
         rexc kill "${id}" >/dev/null && echo "removed leftover Rex session ${label} (${id})"
     done
@@ -360,6 +363,19 @@ check "the wrapper runs the claudeBinary stand-in (config is honoured)" wrapper_
 echo "--- 4. Detach ---"
 pool_id="$(session_id_for_label "${pool_label}")"
 check_ne "pool session exists" "${pool_id}" ""
+# While Rex runs but cannot be reached, a detach must fail and say so, not
+# claim a success that moved nothing. Only the private runner names a socket it
+# is safe to close off.
+if [ -n "${REX_SMOKE_PRIVATE_SOCKET:-}" ]; then
+    socket_mode="$(stat -f %Lp "${REX_SMOKE_PRIVATE_SOCKET}")"
+    chmod 000 "${REX_SMOKE_PRIVATE_SOCKET}"
+    unreachable_out="$(AGENC_CALLING_SESSION_NAME="${caller_label}" agenct mission detach "${short_id}" 2>&1)"
+    unreachable_rc=$?
+    chmod "${socket_mode}" "${REX_SMOKE_PRIVATE_SOCKET}"
+    check_eq "mission detach exits 1 when Rex cannot be reached" "${unreachable_rc}" "1"
+    check "it says it could not ask the terminal" text_has "${unreachable_out}" 'could not ask the terminal'
+    check_eq_nonempty "the block stayed in the caller session" "$(block_session "${pane}")" "${caller_id}"
+fi
 in_caller detach "${agenc_test} mission detach ${short_id}"
 check_eq "mission detach exits 0" "$?" "0"
 check_eq "after detach the block is in the pool" "$(block_session "${pane}")" "${pool_id}"
@@ -546,6 +562,40 @@ agenct mission stop "${headless_short_id}" >/dev/null
 check_eq "the headless mission stops" "$?" "0"
 rexc session rename "${pool_id}" "${pool_label}" >/dev/null
 check_eq "the pool has its own label again" "$(session_id_for_label "${pool_label}")" "${pool_id}"
+
+# ---------------------------------------------------------------------------
+# 6f. A server restarted from a tab still sees every session
+# ---------------------------------------------------------------------------
+echo "--- 6f. Server restarted from a tab ---"
+# The server inherits the environment of the tab `agenc server restart` runs
+# in. The restart is typed into the shell of a tab that stays open, because
+# Rex stops limiting lookups to REX_BLOCK's session once that block is gone:
+# `rex run --wait`, whose block ends with its command, would hide the failure.
+other_id="$(rexc new "${other_label}" --json | jq -r '.session_id')"
+other_block="$(rexc block ls -s "${other_id}" --json | jq -r '.blocks[0].block_id')"
+check "the other session has a shell block" text_has "${other_block}" '^block:'
+restart_filepath="${work_dirpath}/tab_restart.out"
+rexc send -b "${other_block}" -- "cd '${repo_dirpath}' && { echo REX_BLOCK=\$REX_BLOCK; ${agenc_test} server restart; echo restart=\$?; } > '${restart_filepath}' 2>&1" >/dev/null
+rexc send-key -b "${other_block}" enter >/dev/null
+tab_restarted() { text_has "$(cat "${restart_filepath}" 2>/dev/null)" '^restart='; }
+wait_until 40 tab_restarted
+check "server restart typed into the tab exits 0" text_has "$(cat "${restart_filepath}" 2>/dev/null)" '^restart=0$'
+check "the restart ran in the other session's tab" text_has "$(cat "${restart_filepath}" 2>/dev/null)" "^REX_BLOCK=${other_block}$"
+# Control: the rex CLI, given that tab, cannot find a block in the caller
+# session. If a later Rex drops that limit, this section proves nothing.
+check "control: rex finds the caller's block with no tab named" block_exists "${caller_shell_block}"
+REX_BLOCK="${other_block}" check "control: rex called from that tab does not" not block_exists "${caller_shell_block}"
+in_caller new_after_tab_restart "${agenc_test} mission new --blank"
+check_eq "mission new exits 0 after the restart from a tab" "$?" "0"
+tab_out="$(cat "${work_dirpath}/new_after_tab_restart.out" 2>/dev/null)"
+check "it says the mission is shown in the caller's session" text_has "${tab_out}" 'shown in your current session$'
+tab_short_id="$(printf '%s\n' "${tab_out}" | sed -n 's/^Created mission: \([0-9a-f]*\).*/\1/p' | head -1)"
+tab_mission_id="$(sqlite3 "${db_filepath}" "SELECT id FROM missions WHERE short_id = '${tab_short_id}'")"
+check_ne "the mission is in the database" "${tab_mission_id}" ""
+check_eq_nonempty "the new mission opened in the caller session" "$(block_session "$(mission_pane "${tab_mission_id}")")" "${caller_id}"
+agenct mission stop "${tab_short_id}" >/dev/null
+check_eq "that mission stops" "$?" "0"
+rexc kill "${other_id}" >/dev/null
 
 # ---------------------------------------------------------------------------
 # 7. Stop: the window goes
@@ -751,6 +801,10 @@ create_out="$(bounded 60 "${agenc_test}" rex dispatch --block "${caller_shell_bl
 check_eq "quickClaude dispatch exits 0" "$?" "0"
 create_window="$(printf '%s' "${create_out}" | jq -r '.window_id // empty' 2>/dev/null)"
 check_ne "quickClaude printed a window_id" "${create_window}" ""
+# tab_place WINDOW: its place in the caller session's tab order, from 1. The Lua
+# goes to a tab on another server by this number (#147).
+tab_place() { rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r --arg w "${1}" '[.windows[].window_id] | index($w) + 1'; }
+check_eq_nonempty "quickClaude printed the tab's place" "$(printf '%s' "${create_out}" | jq -r '.tab_index // empty' 2>/dev/null)" "$(tab_place "${create_window}")"
 check_eq_nonempty "the reported window is listed in the caller session" "$(rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r --arg w "${create_window}" '.windows[] | select(.window_id == $w) | .window_id')" "${create_window}"
 
 # detachMission: the mission's window leaves the caller session.
@@ -758,6 +812,15 @@ rex_do detach detachMission "${pane2}"
 check_eq "detachMission exits 0" "$?" "0"
 wait_until 15 not window_in_session "${caller_id}" "${window2}"
 check "detachMission took the mission's window out of the caller" not window_in_session "${caller_id}" "${window2}"
+
+# Pressed again, now in the pool, it has nowhere to move the window: the person
+# must see why, and the window must stay (#142).
+detach_pool_id="$(block_session "${pane2}")"
+rexc do "${agenc_lua_filepath}" --action agenc_run command=detachMission -s "${detach_pool_id}" -b "${pane2}" \
+    >/dev/null 2>"${work_dirpath}/detach_in_pool.err"
+check_eq "detachMission pressed in the pool exits 1" "$?" "1"
+check "it says the mission is already in the pool" text_has "$(cat "${work_dirpath}/detach_in_pool.err")" 'already in the pool session'
+check_eq_nonempty "the mission's window stayed in the pool" "$(block_session "${pane2}")" "${detach_pool_id}"
 
 # Attach Mission (#92): agenc rex attach-mission, as the generated Lua runs it,
 # attaches the detached mission into the calling block's session and prints
@@ -773,12 +836,39 @@ check_eq_nonempty "the attach reported the mission's own window" "${attach_windo
 # rex window move keeps a window's ID, so the attach reports the same window
 # the mission had before 7b's detach.
 check_eq_nonempty "the attached window keeps its ID across detach and attach" "${attach_window}" "${window2}"
+check_eq_nonempty "the attach reported the tab's place" "$(printf '%s' "${attach_out}" | jq -r '.tab_index // empty' 2>/dev/null)" "$(tab_place "${attach_window}")"
 check_eq_nonempty "the attached window is listed in the caller session" "$(rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r --arg w "${attach_window}" '.windows[] | select(.window_id == $w) | .window_id')" "${attach_window}"
 
 # From a block with no mission, a mission key fails and says why.
 rex_do no_mission sideShell "${caller_shell_block}"
 check_eq "sideShell from a plain shell exits 1" "$?" "1"
 check "its stderr says there is no mission" text_has "$(cat "${work_dirpath}/no_mission.err")" 'No AgenC mission in this pane'
+
+# A session on another Rex server (#141). This script has one server, so a copy
+# of agenc.lua with its on_remote tests forced true stands in for the second
+# Mac: the command, its exit status and its output go through the hidden block
+# as they would there. Choosing the other server, and the app moving to a tab
+# on it, need two Macs and are not covered.
+remote_lua_filepath="${work_dirpath}/agenc-remote.lua"
+sed 's/^  if on_remote(ctx) then$/  if true then/' "${agenc_lua_filepath}" > "${remote_lua_filepath}"
+check_eq "control: both branches of the copy are forced" "$(diff "${agenc_lua_filepath}" "${remote_lua_filepath}" | grep -c '^>')" "2"
+remote_do() {
+    rexc do "${remote_lua_filepath}" --action agenc_run "command=${2}" -s "${caller_id}" -b "${3}" \
+        >/dev/null 2>"${work_dirpath}/${1}.err"
+}
+all_blocks() { rexc block ls -A -q --short=false 2>/dev/null | sort -u; }
+caller_windows() { rexc window ls -s "${caller_id}" --json 2>/dev/null | jq -r '.windows[].window_id' | sort; }
+blocks_before="$(all_blocks)"
+check "control: the block list holds the caller's block" text_has "${blocks_before}" "${caller_shell_block}"
+remote_do remote_fail sideShell "${caller_shell_block}"
+check_eq "a failing command on the session's host exits 1" "$?" "1"
+check "its reason reaches the person" text_has "$(cat "${work_dirpath}/remote_fail.err")" 'No AgenC mission in this pane'
+check_eq "a failed command leaves no hidden block" "$(all_blocks)" "${blocks_before}"
+windows_before="$(caller_windows)"
+remote_do remote_create quickClaude "${caller_shell_block}"
+check_eq "quickClaude on the session's host exits 0" "$?" "0"
+check_eq "quickClaude opened one tab in the caller session" "$(comm -13 <(printf '%s\n' "${windows_before}") <(caller_windows) | grep -c '^window:')" "1"
+check_eq "a create leaves only the mission's own block" "$(comm -13 <(printf '%s\n' "${blocks_before}") <(all_blocks) | grep -c '^block:')" "1"
 
 # ---------------------------------------------------------------------------
 # 7c. send-keys reaches the block as the right bytes
