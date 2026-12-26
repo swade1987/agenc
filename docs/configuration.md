@@ -321,6 +321,8 @@ The push step is skipped if the repository has no `origin` remote — so a purel
 
 If a push fails, for example because the machine is offline, the server pushes again every 10 minutes until it succeeds, even if the configuration has not changed since. The same applies to commits you make in the config directory yourself: they are pushed in the next cycle.
 
+If every fetch or every push has failed for two hours, for example because credentials have expired or the remote refuses the push, you get one notification, of kind `config_sync.fetch_failing` or `config_sync.push_failing`, with what Git said. It is marked as read once the fetch or push works again. A shorter failure is only written to the server log. The two hours start again if the server restarts.
+
 ### Sharing the config between machines
 
 If another machine has pushed to the same repository, the next cycle brings its commits in, with a merge commit when both sides have changed, and then pushes. This needs Git 2.38 or later and a branch that tracks a branch on `origin`, which a cloned repository has.

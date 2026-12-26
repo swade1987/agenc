@@ -436,6 +436,13 @@ Nothing was merged or pushed. The body gives the commands to resolve it. The
 notification is posted once and marked as read by itself once the config has
 caught up.
 
+`config_sync.fetch_failing` and `config_sync.push_failing` mean every `git fetch`
+or every `git push` in that directory has failed for two hours. A machine that
+was only offline needs nothing; otherwise the cause is usually expired
+credentials, a remote that was moved or deleted, or one that refuses the push.
+The body quotes git. AgenC keeps trying every 10 minutes, and marks the
+notification as read once the fetch or push works.
+
 ### Writeable-copy conflict notifications
 
 The most common notification kind. Posted when AgenC's sync loop hits a

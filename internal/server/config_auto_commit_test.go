@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/odyssey/agenc/internal/config"
 	"github.com/odyssey/agenc/internal/database"
@@ -305,6 +306,130 @@ func TestConfigAutoCommit_NotifiesOncePerConflict(t *testing.T) {
 	if unread, all := configSyncNotificationsForTest(t, srv, true), configSyncNotificationsForTest(t, srv, false); len(unread) != 1 || len(all) != 2 {
 		t.Errorf("expected a second conflict to be reported, got %d unread of %d", len(unread), len(all))
 	}
+}
+
+func TestConfigAutoCommit_NotifiesOnceWhenTheRemoteKeepsFailing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setURLArgs []string
+		run        func(srv *Server) *fetchFailureRun
+		wantKind   string
+	}{
+		"fetch": {
+			setURLArgs: []string{"remote", "set-url", "origin"},
+			run:        func(srv *Server) *fetchFailureRun { return &srv.configFetchFailures },
+			wantKind:   "config_sync.fetch_failing",
+		},
+		"push": {
+			setURLArgs: []string{"remote", "set-url", "--push", "origin"},
+			run:        func(srv *Server) *fetchFailureRun { return &srv.configPushFailures },
+			wantKind:   "config_sync.push_failing",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, logs, configDirpath, otherDirpath := newSharedConfigForTest(t)
+			remoteURL := gitOutputForTest(t, configDirpath, "remote", "get-url", "origin")
+			setRemote := func(url string) { runGitForTest(t, configDirpath, append(tc.setURLArgs, url)...) }
+			age := func(d time.Duration) {
+				t.Helper()
+				run := tc.run(srv)
+				if run.since.IsZero() {
+					t.Fatalf("expected a run of failures to be tracked\nlog:\n%s", logs.String())
+				}
+				run.since = run.since.Add(-d)
+			}
+			expect := func(when string, wantUnread, wantAll int) {
+				t.Helper()
+				unread, all := configSyncNotificationsForTest(t, srv, true), configSyncNotificationsForTest(t, srv, false)
+				if len(unread) != wantUnread || len(all) != wantAll {
+					t.Fatalf("%s: expected %d unread of %d notifications, got %d of %d\nlog:\n%s",
+						when, wantUnread, wantAll, len(unread), len(all), logs.String())
+				}
+			}
+			cycle := func() { srv.runConfigAutoCommitCycle(context.Background()) }
+
+			// A short failure, and one that ended before a new one began.
+			writeFileForTest(t, filepath.Join(configDirpath, "other.txt"), "first\n")
+			setRemote(remoteURL + "-unreachable")
+			cycle()
+			age(fetchFailureGrace - time.Minute)
+			cycle()
+			expect("a short failure", 0, 0)
+			setRemote(remoteURL)
+			cycle()
+			if !tc.run(srv).since.IsZero() {
+				t.Error("expected a success to end the run of failures")
+			}
+			expect("a short failure that ended", 0, 0)
+
+			writeFileForTest(t, filepath.Join(configDirpath, "other.txt"), "second\n")
+			setRemote(remoteURL + "-unreachable")
+			cycle()
+			age(fetchFailureGrace)
+			cycle()
+			cycle()
+			expect("a standing failure", 1, 1)
+			n := configSyncNotificationsForTest(t, srv, true)[0]
+			if n.Kind != tc.wantKind {
+				t.Errorf("kind = %q, want %q", n.Kind, tc.wantKind)
+			}
+			for _, want := range []string{"does not appear to be a git repository", configDirpath, "git " + name} {
+				if !strings.Contains(n.BodyMarkdown, want) {
+					t.Errorf("expected the notification to contain %q, got:\n%s", want, n.BodyMarkdown)
+				}
+			}
+
+			// A restart forgets how long it has been failing, not that it was reported.
+			srv = &Server{agencDirpath: srv.agencDirpath, logger: srv.logger, db: srv.db}
+			cycle()
+			age(fetchFailureGrace)
+			cycle()
+			expect("the same failure after a restart", 1, 1)
+
+			setRemote(remoteURL)
+			cycle()
+			expect("syncing again", 0, 1)
+			runGitForTest(t, otherDirpath, "pull", "-q", "--ff-only")
+			if got := readFileForTest(t, filepath.Join(otherDirpath, "other.txt")); got != "second\n" {
+				t.Errorf("the other machine pulled %q", got)
+			}
+
+			writeFileForTest(t, filepath.Join(configDirpath, "other.txt"), "third\n")
+			setRemote(remoteURL + "-unreachable")
+			cycle()
+			age(fetchFailureGrace)
+			cycle()
+			expect("a second standing failure", 1, 2)
+		})
+	}
+}
+
+// A conflict outlives an outage that is reported in its place, so it has to be
+// reported again afterwards.
+func TestConfigAutoCommit_ReportsAConflictAgainAfterAnOutage(t *testing.T) {
+	srv, logs, configDirpath, otherDirpath := newSharedConfigForTest(t)
+	pushConfigFromOtherMachine(t, otherDirpath, "one: 1", "one: remote")
+	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), strings.Replace(sharedConfigForTest, "one: 1", "one: local", 1))
+	expectUnread := func(wantKind string) {
+		t.Helper()
+		unread := configSyncNotificationsForTest(t, srv, true)
+		if len(unread) != 1 || unread[0].Kind != wantKind {
+			t.Fatalf("expected one unread %s notification, got %+v\nlog:\n%s", wantKind, unread, logs.String())
+		}
+	}
+
+	srv.runConfigAutoCommitCycle(context.Background())
+	expectUnread("config_sync.conflict")
+
+	remoteURL := gitOutputForTest(t, configDirpath, "remote", "get-url", "origin")
+	runGitForTest(t, configDirpath, "remote", "set-url", "origin", remoteURL+"-unreachable")
+	srv.runConfigAutoCommitCycle(context.Background())
+	srv.configFetchFailures.since = srv.configFetchFailures.since.Add(-fetchFailureGrace)
+	srv.runConfigAutoCommitCycle(context.Background())
+	expectUnread("config_sync.fetch_failing")
+
+	runGitForTest(t, configDirpath, "remote", "set-url", "origin", remoteURL)
+	srv.runConfigAutoCommitCycle(context.Background())
+	expectUnread("config_sync.conflict")
 }
 
 func TestConfigAutoCommit_KeepsOutAConfigItCannotRead(t *testing.T) {
