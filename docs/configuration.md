@@ -319,6 +319,8 @@ This keeps your agenc configuration version-controlled without manual effort. Ch
 
 The push step is skipped if the repository has no `origin` remote — so a purely local Git repo (e.g. `git init` with no remote) will still get periodic commits for local history without push errors.
 
+If a push fails, for example because the machine is offline, the server pushes again every 10 minutes until it succeeds, even if the configuration has not changed since. The same applies to commits you make in the config directory yourself: they are pushed in the next cycle.
+
 Each Git command in this step, including any Git hook it runs, is stopped after 10 minutes, and the server tries again in the next cycle. `agenc server logs print` shows when that happened.
 
 ### First-run setup

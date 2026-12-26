@@ -28,7 +28,8 @@ func runConfigGit(ctx context.Context, configDirpath string, args ...string) (st
 }
 
 // runConfigAutoCommitLoop periodically checks whether the config directory is
-// a Git repository with uncommitted changes, and if so auto-commits and pushes.
+// a Git repository with uncommitted changes or unpushed commits, and if so
+// auto-commits and pushes.
 func (s *Server) runConfigAutoCommitLoop(ctx context.Context) {
 	// Run first cycle after a short delay so it doesn't race with startup I/O
 	select {
@@ -52,7 +53,8 @@ func (s *Server) runConfigAutoCommitLoop(ctx context.Context) {
 }
 
 // runConfigAutoCommitCycle performs a single auto-commit/push cycle for the
-// config directory.
+// config directory. It pushes whether or not it had anything to commit, so a
+// commit whose push failed is retried without waiting for the next change.
 func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 	configDirpath := config.GetConfigDirpath(s.agencDirpath)
 
@@ -60,6 +62,13 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 		return
 	}
 
+	s.commitConfigChanges(ctx, configDirpath)
+	s.pushConfigCommits(ctx, configDirpath)
+}
+
+// commitConfigChanges commits every uncommitted change in the config
+// directory, if there is any.
+func (s *Server) commitConfigChanges(ctx context.Context, configDirpath string) {
 	// git status --porcelain prints nothing to stdout when the working tree is
 	// clean. A warning on stderr is not a change.
 	var status, statusErrors bytes.Buffer
@@ -86,13 +95,27 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 	}
 
 	s.logger.Printf("Config auto-commit: committed changes: %s", commitMsg)
+}
 
+// pushConfigCommits pushes the config directory's current branch if it has
+// commits the remote lacks.
+func (s *Server) pushConfigCommits(ctx context.Context, configDirpath string) {
 	// Fails when there is no "origin" remote
 	if _, err := runConfigGit(ctx, configDirpath, "remote", "get-url", "origin"); err != nil {
 		return
 	}
 
-	// Push to remote
+	// Compared with every remote branch rather than the branch's upstream,
+	// which a branch that has never been pushed does not have.
+	unpushed, err := runConfigGit(ctx, configDirpath, "rev-list", "--max-count=1", "HEAD", "--not", "--remotes")
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git rev-list failed: %v\n%s", err, unpushed)
+		return
+	}
+	if unpushed == "" {
+		return
+	}
+
 	if output, err := runConfigGit(ctx, configDirpath, "push"); err != nil {
 		s.logger.Printf("Config auto-commit: git push failed: %v\n%s", err, output)
 		return
