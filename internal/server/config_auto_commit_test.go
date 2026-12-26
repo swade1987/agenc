@@ -27,7 +27,6 @@ func newSharedConfigForTest(t *testing.T) (srv *Server, logs *lockedBuffer, conf
 	}
 	runGitForTest(t, configDirpath, "config", "core.hooksPath", filepath.Join(configDirpath, ".git", "hooks"))
 	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), sharedConfigForTest)
-	writeFileForTest(t, filepath.Join(configDirpath, "config.yml.lock"), "")
 	runGitForTest(t, configDirpath, "add", "-A")
 	runGitForTest(t, configDirpath, "commit", "-q", "-m", "config")
 	runGitForTest(t, configDirpath, "push", "-q")
@@ -47,7 +46,10 @@ func newSharedConfigForTest(t *testing.T) (srv *Server, logs *lockedBuffer, conf
 func pushConfigFromOtherMachine(t *testing.T, otherDirpath, oldText, newText string) {
 	t.Helper()
 	writeFileForTest(t, filepath.Join(otherDirpath, "config.yml"), strings.Replace(sharedConfigForTest, oldText, newText, 1))
-	runGitForTest(t, otherDirpath, "commit", "-q", "-am", "from the other machine")
+	// AgenC on the other machine has taken its config lock; here nothing has.
+	writeFileForTest(t, filepath.Join(otherDirpath, "config.yml.lock"), "")
+	runGitForTest(t, otherDirpath, "add", "-A")
+	runGitForTest(t, otherDirpath, "commit", "-q", "-m", "from the other machine")
 	runGitForTest(t, otherDirpath, "push", "-q")
 }
 
@@ -111,6 +113,15 @@ func TestConfigAutoCommit_BringsInCommitsAnotherMachinePushed(t *testing.T) {
 			if got := gitOutputForTest(t, configDirpath, "rev-parse", "HEAD"); got != head {
 				t.Errorf("expected the next cycle to leave HEAD at %s, got %s", head, got)
 			}
+
+			// With nothing new here, the remote's commits come in as they are.
+			writeFileForTest(t, filepath.Join(otherDirpath, "config.yml"), tc.wantConfig+"eight: 8\n")
+			runGitForTest(t, otherDirpath, "commit", "-q", "-am", "from the other machine again")
+			runGitForTest(t, otherDirpath, "push", "-q")
+			srv.runConfigAutoCommitCycle(context.Background())
+			if got, want := gitOutputForTest(t, configDirpath, "rev-parse", "HEAD"), gitOutputForTest(t, otherDirpath, "rev-parse", "HEAD"); got != want {
+				t.Errorf("expected a fast-forward to %s, got %s\nlog:\n%s", want, got, logs.String())
+			}
 		})
 	}
 }
@@ -121,7 +132,10 @@ func TestConfigAutoCommit_AConflictLeavesTheConfigDirectoryAlone(t *testing.T) {
 	remoteHead := gitOutputForTest(t, otherDirpath, "rev-parse", "HEAD")
 	localConfig := strings.Replace(sharedConfigForTest, "one: 1", "one: local", 1)
 	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), localConfig)
-	runGitForTest(t, configDirpath, "commit", "-q", "-am", "local")
+	// Already here, so the cycle has nothing of its own to commit.
+	writeFileForTest(t, filepath.Join(configDirpath, "config.yml.lock"), "")
+	runGitForTest(t, configDirpath, "add", "-A")
+	runGitForTest(t, configDirpath, "commit", "-q", "-m", "local")
 	head := gitOutputForTest(t, configDirpath, "rev-parse", "HEAD")
 	configFileBefore, err := os.Stat(filepath.Join(configDirpath, "config.yml"))
 	if err != nil {

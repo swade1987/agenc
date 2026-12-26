@@ -79,6 +79,16 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 		return
 	}
 
+	// Taking the config lock creates config.yml.lock, which is committed like
+	// any other file here. Created only when the merge takes the lock, it would
+	// be an untracked file in the way of a remote that has one.
+	releaseLock, err := config.AcquireConfigLock(s.agencDirpath)
+	if err != nil {
+		s.logger.Printf("Config auto-commit: %v", err)
+		return
+	}
+	releaseLock()
+
 	s.commitConfigChanges(ctx, configDirpath)
 
 	// Fails when there is no "origin" remote
