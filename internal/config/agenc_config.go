@@ -806,7 +806,12 @@ func ReadAgencConfig(agencDirpath string) (*AgencConfig, yaml.CommentMap, error)
 		}
 		return nil, nil, stacktrace.Propagate(err, "failed to read config file '%s'", configFilepath)
 	}
+	return ParseAgencConfig(data, configFilepath)
+}
 
+// ParseAgencConfig is ReadAgencConfig for content that is not in the config
+// directory. configFilepath only names the content in errors.
+func ParseAgencConfig(data []byte, configFilepath string) (*AgencConfig, yaml.CommentMap, error) {
 	var cfg AgencConfig
 	cm := yaml.CommentMap{}
 	if err := yaml.UnmarshalWithOptions(data, &cfg, yaml.CommentToMap(cm)); err != nil {
