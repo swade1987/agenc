@@ -427,6 +427,15 @@ Mark notifications as read on the user's behalf **only** when:
 Do not mass-mark unread notifications as read just to clean up the list. The
 unread state is a deliberate signal.
 
+### Config sync notifications
+
+`config_sync.conflict` and `config_sync.unreadable` mean AgenC's own config
+directory has stopped syncing with its git remote: another machine's changes
+conflict with the ones here, or would leave a `config.yml` AgenC cannot read.
+Nothing was merged or pushed. The body gives the commands to resolve it. The
+notification is posted once and marked as read by itself once the config has
+caught up.
+
 ### Writeable-copy conflict notifications
 
 The most common notification kind. Posted when AgenC's sync loop hits a

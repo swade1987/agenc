@@ -138,7 +138,7 @@ func TestConfigAutoCommit_ACommandThatNeverReturnsDoesNotStopTheNextCycle(t *tes
 			stopHanging := tc.hang(t, configDirpath, "sleep 120 & echo $! > '"+pidFilepath+"'; wait")
 			writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), "{}\n")
 			logs := &lockedBuffer{}
-			srv := &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0)}
+			srv := &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0), db: openTestDatabase(t)}
 			setForTest(t, &configGitTimeout, 5*time.Second)
 
 			startedAt := time.Now()
@@ -185,7 +185,7 @@ func TestConfigAutoCommit_AFailedPushIsRetriedWithoutANewChange(t *testing.T) {
 			prePushFilepath := installHook(t, configDirpath, "pre-push", tc.prePushScript)
 			writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), "{}\n")
 			logs := &lockedBuffer{}
-			srv := &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0)}
+			srv := &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0), db: openTestDatabase(t)}
 			setForTest(t, &configGitTimeout, 5*time.Second)
 			remoteHasConfig := func() bool {
 				return exec.Command("git", "-C", remoteDirpath, "cat-file", "-e", "main:config.yml").Run() == nil

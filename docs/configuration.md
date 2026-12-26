@@ -325,7 +325,12 @@ If a push fails, for example because the machine is offline, the server pushes a
 
 If another machine has pushed to the same repository, the next cycle brings its commits in, with a merge commit when both sides have changed, and then pushes. This needs Git 2.38 or later and a branch that tracks a branch on `origin`, which a cloned repository has.
 
-If the two sides changed the same lines, the server leaves the config directory as it is, pushes nothing, and logs which files conflict. It checks again every 10 minutes, but the two sides stay apart until you merge them: run `git pull --no-rebase` in the config directory, resolve the conflict, and commit. The server does nothing in the directory while your merge or rebase is in progress.
+The server leaves the config directory as it is and pushes nothing in two cases:
+
+- **The two sides changed the same lines.** To merge them, run `git pull --no-rebase` in the config directory, resolve the conflict, and commit.
+- **AgenC could not read the resulting `config.yml`**, for example because both sides added the same key in different places. Run `git pull --no-rebase --no-ff --no-commit` in the config directory, correct `config.yml`, and commit.
+
+Either way the server log says what is wrong, and you get one notification, of kind `config_sync.conflict` or `config_sync.unreadable`. The server checks again every 10 minutes without notifying you again, and marks the notification as read once the config has caught up. It does nothing in the directory while your merge or rebase is in progress.
 
 ### Timeouts
 

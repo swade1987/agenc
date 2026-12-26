@@ -15,6 +15,9 @@ import (
 // What it does is suppress repeat notifications for a failure already reported,
 // and carry the reason so that a *different* failure can be told apart from the
 // same one recurring. It is deleted the first time a tick reconciles fully.
+//
+// The config auto-commit keeps the same kind of record for the config
+// directory, under a name no repo can have.
 type WriteableCopyPause struct {
 	RepoName         string
 	PausedAt         time.Time

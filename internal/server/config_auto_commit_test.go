@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/odyssey/agenc/internal/config"
+	"github.com/odyssey/agenc/internal/database"
 )
 
 const sharedConfigForTest = "one: 1\ntwo: 2\nthree: 3\nfour: 4\nfive: 5\nsix: 6\nseven: 7\n"
@@ -38,7 +39,26 @@ func newSharedConfigForTest(t *testing.T) (srv *Server, logs *lockedBuffer, conf
 	runGitForTest(t, otherDirpath, "config", "commit.gpgsign", "false")
 
 	logs = &lockedBuffer{}
-	return &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0)}, logs, configDirpath, otherDirpath
+	return &Server{agencDirpath: agencDirpath, logger: log.New(logs, "", 0), db: openTestDatabase(t)}, logs, configDirpath, otherDirpath
+}
+
+func openTestDatabase(t *testing.T) *database.DB {
+	t.Helper()
+	db, err := database.Open(filepath.Join(t.TempDir(), "database.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func configSyncNotificationsForTest(t *testing.T, srv *Server, unreadOnly bool) []*database.Notification {
+	t.Helper()
+	notifications, err := srv.db.ListNotifications(database.ListNotificationsParams{UnreadOnly: unreadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return notifications
 }
 
 // pushConfigFromOtherMachine replaces text in the other clone's config.yml and
@@ -216,5 +236,175 @@ func TestConfigAutoCommit_SignsTheMergeWhenCommitsAreSigned(t *testing.T) {
 	commit := gitOutputForTest(t, configDirpath, "cat-file", "commit", "HEAD")
 	if strings.Count(commit, "\nparent ") != 2 || !strings.Contains(commit, "\ngpgsig ") {
 		t.Errorf("expected a signed merge commit, got:\n%s\nlog:\n%s", commit, logs.String())
+	}
+}
+
+func TestConfigAutoCommit_NotifiesOncePerConflict(t *testing.T) {
+	srv, logs, configDirpath, otherDirpath := newSharedConfigForTest(t)
+	pushConfigFromOtherMachine(t, otherDirpath, "one: 1", "one: remote")
+	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), strings.Replace(sharedConfigForTest, "one: 1", "one: local", 1))
+
+	srv.runConfigAutoCommitCycle(context.Background())
+	unread := configSyncNotificationsForTest(t, srv, true)
+	if len(unread) != 1 {
+		t.Fatalf("expected one notification, got %d\nlog:\n%s", len(unread), logs.String())
+	}
+	if n := unread[0]; n.Kind != "config_sync.conflict" ||
+		!strings.Contains(n.BodyMarkdown, "Merge conflict in config.yml") || !strings.Contains(n.BodyMarkdown, configDirpath) {
+		t.Errorf("expected a config_sync.conflict notification that names the file and the directory, got %+v", n)
+	}
+
+	// Reading it does not resolve the conflict, and neither does a restart, a
+	// failed fetch or another commit on this side.
+	if err := srv.db.MarkNotificationRead(unread[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	srv = &Server{agencDirpath: srv.agencDirpath, logger: srv.logger, db: srv.db}
+	srv.runConfigAutoCommitCycle(context.Background())
+	remoteURL := gitOutputForTest(t, configDirpath, "remote", "get-url", "origin")
+	runGitForTest(t, configDirpath, "remote", "set-url", "origin", remoteURL+"-unreachable")
+	srv.runConfigAutoCommitCycle(context.Background())
+	runGitForTest(t, configDirpath, "remote", "set-url", "origin", remoteURL)
+	writeFileForTest(t, filepath.Join(configDirpath, "other.txt"), "local\n")
+	srv.runConfigAutoCommitCycle(context.Background())
+	if got := configSyncNotificationsForTest(t, srv, false); len(got) != 1 {
+		t.Fatalf("expected the same conflict to be reported once, got %d notifications", len(got))
+	}
+	if err := srv.db.MarkNotificationUnread(unread[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// The person resolves it as the notification says.
+	pull := exec.Command("git", "pull", "--no-rebase")
+	pull.Dir = configDirpath
+	if output, err := pull.CombinedOutput(); err == nil {
+		t.Fatalf("expected the pull to conflict, got:\n%s", output)
+	}
+	srv.runConfigAutoCommitCycle(context.Background())
+	if got := configSyncNotificationsForTest(t, srv, true); len(got) != 1 {
+		t.Errorf("expected the notification to stay until the merge is committed, got %d unread", len(got))
+	}
+	resolved := strings.Replace(sharedConfigForTest, "one: 1", "one: both", 1)
+	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), resolved)
+	runGitForTest(t, configDirpath, "commit", "-q", "-am", "resolved")
+	srv.runConfigAutoCommitCycle(context.Background())
+	if got := configSyncNotificationsForTest(t, srv, true); len(got) != 0 {
+		t.Errorf("expected the notification to be cleared once the config caught up, got %d unread\nlog:\n%s", len(got), logs.String())
+	}
+	runGitForTest(t, otherDirpath, "pull", "-q", "--ff-only")
+	if got := readFileForTest(t, filepath.Join(otherDirpath, "config.yml")); got != resolved {
+		t.Errorf("the other machine pulled %q, want %q", got, resolved)
+	}
+
+	// A later conflict is a new one.
+	writeFileForTest(t, filepath.Join(otherDirpath, "config.yml"), strings.Replace(resolved, "one: both", "one: remote again", 1))
+	runGitForTest(t, otherDirpath, "commit", "-q", "-am", "from the other machine again")
+	runGitForTest(t, otherDirpath, "push", "-q")
+	writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), strings.Replace(resolved, "one: both", "one: local again", 1))
+	srv.runConfigAutoCommitCycle(context.Background())
+	if unread, all := configSyncNotificationsForTest(t, srv, true), configSyncNotificationsForTest(t, srv, false); len(unread) != 1 || len(all) != 2 {
+		t.Errorf("expected a second conflict to be reported, got %d unread of %d", len(unread), len(all))
+	}
+}
+
+func TestConfigAutoCommit_KeepsOutAConfigItCannotRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		remoteText string
+		localText  string // empty for no change on this machine
+		wantLog    string
+	}{
+		"both sides added the same key in different places": {
+			remoteText: "one: 1\nshellPathMode: login",
+			localText:  "seven: 7\nshellPathMode: off",
+			wantLog:    "shellPathMode",
+		},
+		"the merge is valid YAML but not valid config": {
+			remoteText: "one: 1\nterminalBackend: nonsense",
+			localText:  "seven: local",
+			wantLog:    "nonsense",
+		},
+		"a fast-forward": {
+			remoteText: "one: 1\nterminalBackend: nonsense",
+			wantLog:    "nonsense",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, logs, configDirpath, otherDirpath := newSharedConfigForTest(t)
+			pushConfigFromOtherMachine(t, otherDirpath, "one: 1", tc.remoteText)
+			remoteHead := gitOutputForTest(t, otherDirpath, "rev-parse", "HEAD")
+			localConfig := sharedConfigForTest
+			if tc.localText != "" {
+				localConfig = strings.Replace(sharedConfigForTest, "seven: 7", tc.localText, 1)
+				writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), localConfig)
+			}
+			if _, _, err := config.ReadAgencConfig(srv.agencDirpath); err != nil {
+				t.Fatalf("expected this machine's own config to be readable: %v", err)
+			}
+
+			srv.runConfigAutoCommitCycle(context.Background())
+			srv.runConfigAutoCommitCycle(context.Background())
+
+			if got := readFileForTest(t, filepath.Join(configDirpath, "config.yml")); got != localConfig {
+				t.Errorf("config.yml = %q, want %q", got, localConfig)
+			}
+			if got := gitOutputForTest(t, otherDirpath, "ls-remote", "origin", "refs/heads/main"); !strings.HasPrefix(got, remoteHead) {
+				t.Errorf("expected the remote still at %s, got %s", remoteHead, got)
+			}
+			if got := logs.String(); !strings.Contains(got, "AgenC could not read config.yml") || !strings.Contains(got, tc.wantLog) {
+				t.Errorf("expected the log to say why, naming %q, got:\n%s", tc.wantLog, got)
+			}
+			unread := configSyncNotificationsForTest(t, srv, true)
+			if len(unread) != 1 || unread[0].Kind != "config_sync.unreadable" || !strings.Contains(unread[0].BodyMarkdown, tc.wantLog) {
+				t.Fatalf("expected one config_sync.unreadable notification naming %q, got %+v", tc.wantLog, unread)
+			}
+
+			// The person resolves it as the notification says.
+			runGitForTest(t, configDirpath, strings.Fields(configMergeWithoutCommitCommand)[1:]...)
+			head := gitOutputForTest(t, configDirpath, "rev-parse", "HEAD")
+			srv.runConfigAutoCommitCycle(context.Background())
+			if got := gitOutputForTest(t, configDirpath, "rev-parse", "HEAD"); got != head {
+				t.Errorf("expected a config.yml that is being corrected not to be committed, but HEAD moved from %s to %s", head, got)
+			}
+			corrected := sharedConfigForTest + "eight: 8\n"
+			writeFileForTest(t, filepath.Join(configDirpath, "config.yml"), corrected)
+			runGitForTest(t, configDirpath, "commit", "-q", "-am", "corrected")
+			srv.runConfigAutoCommitCycle(context.Background())
+			if got := configSyncNotificationsForTest(t, srv, true); len(got) != 0 {
+				t.Errorf("expected the notification to be cleared, got %d unread\nlog:\n%s", len(got), logs.String())
+			}
+			runGitForTest(t, otherDirpath, "pull", "-q", "--ff-only")
+			if got := readFileForTest(t, filepath.Join(otherDirpath, "config.yml")); got != corrected {
+				t.Errorf("the other machine pulled %q, want %q", got, corrected)
+			}
+		})
+	}
+}
+
+// There is no config to read in a commit without a config.yml, or in one where
+// it is a symlink, because Git stores only the link's target.
+func TestConfigAutoCommit_BringsInACommitWithNoConfigToRead(t *testing.T) {
+	for name, linkTarget := range map[string]string{"config.yml is a symlink": "real.yml", "config.yml is gone": ""} {
+		t.Run(name, func(t *testing.T) {
+			srv, logs, configDirpath, otherDirpath := newSharedConfigForTest(t)
+			runGitForTest(t, otherDirpath, "mv", "config.yml", "real.yml")
+			if linkTarget != "" {
+				if err := os.Symlink(linkTarget, filepath.Join(otherDirpath, "config.yml")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFileForTest(t, filepath.Join(otherDirpath, "config.yml.lock"), "")
+			runGitForTest(t, otherDirpath, "add", "-A")
+			runGitForTest(t, otherDirpath, "commit", "-q", "-m", "move the config")
+			runGitForTest(t, otherDirpath, "push", "-q")
+
+			srv.runConfigAutoCommitCycle(context.Background())
+
+			if got := readFileForTest(t, filepath.Join(configDirpath, "real.yml")); got != sharedConfigForTest {
+				t.Errorf("real.yml = %q, want %q\nlog:\n%s", got, sharedConfigForTest, logs.String())
+			}
+			if target, _ := os.Readlink(filepath.Join(configDirpath, "config.yml")); target != linkTarget {
+				t.Errorf("expected config.yml to link to %q, got %q", linkTarget, target)
+			}
+		})
 	}
 }

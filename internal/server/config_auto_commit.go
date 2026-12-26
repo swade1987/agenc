@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,6 +99,7 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 	if !s.catchUpConfigWithRemote(ctx, configDirpath) {
 		return
 	}
+	s.clearConfigSyncFailure()
 	s.pushConfigCommits(ctx, configDirpath)
 }
 
@@ -141,6 +143,10 @@ func (s *Server) commitConfigChanges(ctx context.Context, configDirpath string) 
 // the object store, and the files move only once its result is known to be
 // clean. `git pull` would put conflict markers, or with --rebase the remote's
 // version without the local changes, into the live config.yml on the way.
+//
+// The result is also read with AgenC's own config parser first: a merge that is
+// clean as text can still be a config.yml AgenC cannot read, for example when
+// both sides added the same key in different places.
 func (s *Server) catchUpConfigWithRemote(ctx context.Context, configDirpath string) bool {
 	if output, err := runConfigGit(ctx, configDirpath, "fetch", "origin"); err != nil {
 		s.logger.Printf("Config auto-commit: git fetch failed: %v\n%s", err, output)
@@ -166,10 +172,21 @@ func (s *Server) catchUpConfigWithRemote(ctx context.Context, configDirpath stri
 		return true
 	}
 
-	target := remoteHead
-	if mergeBase != localHead {
+	isFastForward := mergeBase == localHead
+	incoming := remoteHead
+	if !isFastForward {
 		var ok bool
-		if target, ok = s.createConfigMergeCommit(ctx, configDirpath, localHead, remoteHead); !ok {
+		if incoming, ok = s.mergeConfigTrees(ctx, configDirpath, localHead, remoteHead); !ok {
+			return false
+		}
+	}
+	if !s.isIncomingConfigReadable(ctx, configDirpath, incoming) {
+		return false
+	}
+	target := remoteHead
+	if !isFastForward {
+		var ok bool
+		if target, ok = s.createConfigMergeCommit(ctx, configDirpath, localHead, remoteHead, incoming); !ok {
 			return false
 		}
 	}
@@ -193,10 +210,10 @@ func (s *Server) catchUpConfigWithRemote(ctx context.Context, configDirpath stri
 	return true
 }
 
-// createConfigMergeCommit creates a commit that merges remoteHead into
-// localHead, without touching the working tree, the index or any branch. It
-// returns false, having logged why, when the two conflict.
-func (s *Server) createConfigMergeCommit(ctx context.Context, configDirpath, localHead, remoteHead string) (mergeCommit string, ok bool) {
+// mergeConfigTrees merges remoteHead into localHead and returns the merged
+// tree, without touching the working tree, the index or any branch. It returns
+// false, having logged and reported why, when the two conflict.
+func (s *Server) mergeConfigTrees(ctx context.Context, configDirpath, localHead, remoteHead string) (mergedTree string, ok bool) {
 	merge, stderr, err := readConfigGit(ctx, configDirpath, "merge-tree", "--write-tree", "--name-only", localHead, remoteHead)
 	// The first line is the merged tree. On a conflict the files in conflict
 	// and git's description of each conflict follow it.
@@ -205,20 +222,61 @@ func (s *Server) createConfigMergeCommit(ctx context.Context, configDirpath, loc
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && tree != "" {
 		s.logger.Printf("Config auto-commit: the remote has commits that conflict with the ones here, so nothing was merged or pushed. "+
 			"Run `git pull --no-rebase` in '%s' and resolve the conflict:\n%s", configDirpath, conflicts)
+		s.reportConfigSyncFailure(configSyncReasonConflict, buildConfigConflictDetail(configDirpath, conflicts))
 		return "", false
 	}
 	if err != nil {
 		s.logger.Printf("Config auto-commit: git merge-tree failed: %v\n%s", err, stderr)
 		return "", false
 	}
+	return tree, true
+}
 
+// isIncomingConfigReadable reports whether AgenC can read the config.yml in
+// treeish, a commit or tree that is about to go into the config directory. When
+// it cannot, it has logged and reported why.
+func (s *Server) isIncomingConfigReadable(ctx context.Context, configDirpath, treeish string) bool {
+	configFilepath := config.GetConfigFilepath(s.agencDirpath)
+	configFilename := filepath.Base(configFilepath)
+	entry, stderr, err := readConfigGit(ctx, configDirpath, "ls-tree", treeish, "--", configFilename)
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git ls-tree failed: %v\n%s", err, stderr)
+		return false
+	}
+	// "100" starts the mode of a regular file. AgenC reads a missing config.yml
+	// as an empty one, and a symlink's content here is only its target's path.
+	if !strings.HasPrefix(entry, "100") {
+		return true
+	}
+
+	// Read as a checkout would write it, and not trimmed as readConfigGit does,
+	// because leading spaces mean something in YAML.
+	var content, contentErrors bytes.Buffer
+	if err := boundedexec.Run(ctx, configGitTimeout, configDirpath, &content, &contentErrors, "git", "cat-file", "--filters", treeish+":"+configFilename); err != nil {
+		s.logger.Printf("Config auto-commit: git cat-file failed: %v\n%s", err, strings.TrimSpace(contentErrors.String()))
+		return false
+	}
+	if _, _, err := config.ParseAgencConfig(content.Bytes(), configFilepath); err != nil {
+		// %#s is stacktrace's one-line form: the parser's message without the Go trace.
+		parseError := fmt.Sprintf("%#s", err)
+		s.logger.Printf("Config auto-commit: with the remote's commits brought in, AgenC could not read config.yml, so nothing was merged or pushed. "+
+			"Run `%s` in '%s', correct config.yml and commit:\n%s", configMergeWithoutCommitCommand, configDirpath, parseError)
+		s.reportConfigSyncFailure(configSyncReasonUnreadable, buildConfigUnreadableDetail(configDirpath, parseError))
+		return false
+	}
+	return true
+}
+
+// createConfigMergeCommit creates a commit of mergedTree whose parents are
+// localHead and remoteHead, without moving any branch.
+func (s *Server) createConfigMergeCommit(ctx context.Context, configDirpath, localHead, remoteHead, mergedTree string) (mergeCommit string, ok bool) {
 	commitArgs := []string{"commit-tree", "-p", localHead, "-p", remoteHead,
 		"-m", fmt.Sprintf("%s agenc auto-commit: merge remote changes", time.Now().UTC().Format(time.RFC3339))}
 	// Unlike `git commit`, commit-tree ignores commit.gpgSign.
 	if sign, _, _ := readConfigGit(ctx, configDirpath, "config", "--type=bool", "--get", "commit.gpgSign"); sign == "true" {
 		commitArgs = append(commitArgs, "-S")
 	}
-	mergeCommit, stderr, err = readConfigGit(ctx, configDirpath, append(commitArgs, tree)...)
+	mergeCommit, stderr, err := readConfigGit(ctx, configDirpath, append(commitArgs, mergedTree)...)
 	if err != nil {
 		s.logger.Printf("Config auto-commit: git commit-tree failed: %v\n%s", err, stderr)
 		return "", false
