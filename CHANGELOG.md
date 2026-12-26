@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.3](https://github.com/swade1987/agenc/compare/v1.1.2...v1.1.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **server:** bring in another machine's config commits before pushing ([#163](https://github.com/swade1987/agenc/issues/163)) ([c2f17f2](https://github.com/swade1987/agenc/commit/c2f17f2330c7f71820ae81c9a7f66987fbf649e8))
+* **server:** retry a failed config push and end a hung session summary ([#162](https://github.com/swade1987/agenc/issues/162)) ([d59e6bd](https://github.com/swade1987/agenc/commit/d59e6bd8126e8f7536c182977d3d36b51e57b13a))
+* **tmux:** name the exact session in every session lookup ([#157](https://github.com/swade1987/agenc/issues/157)) ([6fc0935](https://github.com/swade1987/agenc/commit/6fc09352972f6172931cbb1bb5e10dc920a8488f))
+
 ## [1.1.2](https://github.com/swade1987/agenc/compare/v1.1.1...v1.1.2) (2026-12-23)
 
 
