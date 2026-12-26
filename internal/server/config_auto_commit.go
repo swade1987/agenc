@@ -3,8 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -27,9 +29,17 @@ func runConfigGit(ctx context.Context, configDirpath string, args ...string) (st
 	return strings.TrimSpace(output), err
 }
 
-// runConfigAutoCommitLoop periodically checks whether the config directory is
-// a Git repository with uncommitted changes or unpushed commits, and if so
-// auto-commits and pushes.
+// readConfigGit runs one git command in the config directory and returns only
+// its stdout, for output that is parsed: a warning on stderr is not part of it.
+func readConfigGit(ctx context.Context, configDirpath string, args ...string) (stdout string, stderr string, err error) {
+	var stdoutBuffer, stderrBuffer bytes.Buffer
+	err = boundedexec.Run(ctx, configGitTimeout, configDirpath, &stdoutBuffer, &stderrBuffer, "git", args...)
+	return strings.TrimSpace(stdoutBuffer.String()), strings.TrimSpace(stderrBuffer.String()), err
+}
+
+// runConfigAutoCommitLoop periodically commits the config directory's changes,
+// brings in the remote's commits and pushes, if the directory is a Git
+// repository.
 func (s *Server) runConfigAutoCommitLoop(ctx context.Context) {
 	// Run first cycle after a short delay so it doesn't race with startup I/O
 	select {
@@ -52,9 +62,9 @@ func (s *Server) runConfigAutoCommitLoop(ctx context.Context) {
 	}
 }
 
-// runConfigAutoCommitCycle performs a single auto-commit/push cycle for the
-// config directory. It pushes whether or not it had anything to commit, so a
-// commit whose push failed is retried without waiting for the next change.
+// runConfigAutoCommitCycle performs a single commit, catch-up and push cycle
+// for the config directory. It pushes whether or not it had anything to commit,
+// so a commit whose push failed is retried without waiting for the next change.
 func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 	configDirpath := config.GetConfigDirpath(s.agencDirpath)
 
@@ -62,7 +72,22 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 		return
 	}
 
+	// Someone resolving a conflict by hand: `git add -A` would commit their
+	// files with the conflict markers still in them.
+	if gc := newRealGit(); gc.IsMergeInProgress(configDirpath) || gc.IsRebaseInProgress(configDirpath) {
+		s.logger.Println("Config auto-commit: skipped, because a merge or rebase is in progress in the config directory")
+		return
+	}
+
 	s.commitConfigChanges(ctx, configDirpath)
+
+	// Fails when there is no "origin" remote
+	if _, err := runConfigGit(ctx, configDirpath, "remote", "get-url", "origin"); err != nil {
+		return
+	}
+	if !s.catchUpConfigWithRemote(ctx, configDirpath) {
+		return
+	}
 	s.pushConfigCommits(ctx, configDirpath)
 }
 
@@ -97,14 +122,103 @@ func (s *Server) commitConfigChanges(ctx context.Context, configDirpath string) 
 	s.logger.Printf("Config auto-commit: committed changes: %s", commitMsg)
 }
 
+// catchUpConfigWithRemote brings the remote's commits into the config
+// directory's current branch, for example those another machine pushed. It
+// returns false when the branch is still behind the remote, or may be, so a
+// push would be rejected.
+//
+// The running server reads the config directory, so the merge is worked out in
+// the object store, and the files move only once its result is known to be
+// clean. `git pull` would put conflict markers, or with --rebase the remote's
+// version without the local changes, into the live config.yml on the way.
+func (s *Server) catchUpConfigWithRemote(ctx context.Context, configDirpath string) bool {
+	if output, err := runConfigGit(ctx, configDirpath, "fetch", "origin"); err != nil {
+		s.logger.Printf("Config auto-commit: git fetch failed: %v\n%s", err, output)
+		return false
+	}
+
+	remoteHead, _, err := readConfigGit(ctx, configDirpath, "rev-parse", "--verify", "--quiet", "@{upstream}")
+	if err != nil {
+		// No upstream, so there is nothing to catch up with.
+		return true
+	}
+	localHead, stderr, err := readConfigGit(ctx, configDirpath, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git rev-parse failed: %v\n%s", err, stderr)
+		return false
+	}
+	mergeBase, stderr, err := readConfigGit(ctx, configDirpath, "merge-base", localHead, remoteHead)
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git merge-base failed: %v\n%s", err, stderr)
+		return false
+	}
+	if mergeBase == remoteHead {
+		return true
+	}
+
+	target := remoteHead
+	if mergeBase != localHead {
+		var ok bool
+		if target, ok = s.createConfigMergeCommit(ctx, configDirpath, localHead, remoteHead); !ok {
+			return false
+		}
+	}
+
+	// A command that read config.yml before the files move and wrote it after
+	// would undo the remote's changes.
+	releaseLock, err := config.AcquireConfigLock(s.agencDirpath)
+	if err != nil {
+		s.logger.Printf("Config auto-commit: %v", err)
+		return false
+	}
+	defer releaseLock()
+
+	// Refuses, changing nothing, if the branch has moved since or if it would
+	// overwrite a change that is not committed yet. The next cycle tries again.
+	if output, err := runConfigGit(ctx, configDirpath, "merge", "--ff-only", target); err != nil {
+		s.logger.Printf("Config auto-commit: bringing in the remote's commits failed: %v\n%s", err, output)
+		return false
+	}
+	s.logger.Println("Config auto-commit: brought in the remote's commits")
+	return true
+}
+
+// createConfigMergeCommit creates a commit that merges remoteHead into
+// localHead, without touching the working tree, the index or any branch. It
+// returns false, having logged why, when the two conflict.
+func (s *Server) createConfigMergeCommit(ctx context.Context, configDirpath, localHead, remoteHead string) (mergeCommit string, ok bool) {
+	merge, stderr, err := readConfigGit(ctx, configDirpath, "merge-tree", "--write-tree", "--name-only", localHead, remoteHead)
+	// The first line is the merged tree. On a conflict the files in conflict
+	// and git's description of each conflict follow it.
+	tree, conflicts, _ := strings.Cut(merge, "\n")
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && tree != "" {
+		s.logger.Printf("Config auto-commit: the remote has commits that conflict with the ones here, so nothing was merged or pushed. "+
+			"Run `git pull --no-rebase` in '%s' and resolve the conflict:\n%s", configDirpath, conflicts)
+		return "", false
+	}
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git merge-tree failed: %v\n%s", err, stderr)
+		return "", false
+	}
+
+	commitArgs := []string{"commit-tree", "-p", localHead, "-p", remoteHead,
+		"-m", fmt.Sprintf("%s agenc auto-commit: merge remote changes", time.Now().UTC().Format(time.RFC3339))}
+	// Unlike `git commit`, commit-tree ignores commit.gpgSign.
+	if sign, _, _ := readConfigGit(ctx, configDirpath, "config", "--type=bool", "--get", "commit.gpgSign"); sign == "true" {
+		commitArgs = append(commitArgs, "-S")
+	}
+	mergeCommit, stderr, err = readConfigGit(ctx, configDirpath, append(commitArgs, tree)...)
+	if err != nil {
+		s.logger.Printf("Config auto-commit: git commit-tree failed: %v\n%s", err, stderr)
+		return "", false
+	}
+	return mergeCommit, true
+}
+
 // pushConfigCommits pushes the config directory's current branch if it has
 // commits the remote lacks.
 func (s *Server) pushConfigCommits(ctx context.Context, configDirpath string) {
-	// Fails when there is no "origin" remote
-	if _, err := runConfigGit(ctx, configDirpath, "remote", "get-url", "origin"); err != nil {
-		return
-	}
-
 	// Compared with every remote branch rather than the branch's upstream,
 	// which a branch that has never been pushed does not have.
 	unpushed, err := runConfigGit(ctx, configDirpath, "rev-list", "--max-count=1", "HEAD", "--not", "--remotes")

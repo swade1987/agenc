@@ -126,7 +126,9 @@ The server runs fourteen concurrent background goroutines, plus a fifteenth in t
 **2. Config auto-commit loop** (`internal/server/config_auto_commit.go`)
 - Runs on a fixed interval, with the first cycle delayed after startup
 - If `$AGENC_DIRPATH/config/` is a Git repo with uncommitted changes: stages all, commits with timestamp message
-- Every cycle, changed or not: pushes if the current branch has commits that are on no remote branch (and an `origin` remote exists), so a commit whose push failed is pushed by a later cycle
+- Every cycle, changed or not: fetches `origin` and brings in the commits the current branch's upstream has and it lacks, as a fast-forward or a merge commit. The merge is worked out in Git's object store and the files move only once it is clean, under the config lock, so the server never reads a half-merged `config.yml`. On a conflict it logs the files in conflict, leaves the directory untouched and does not push
+- Then pushes if the current branch has commits that are on no remote branch (and an `origin` remote exists), so a commit whose push failed is pushed by a later cycle
+- Skips the whole cycle while a merge or rebase is in progress in the directory, so it never commits someone's half-resolved conflict
 - Each git command, with any hook it runs, ends within 10 minutes (`internal/boundedexec`), so one that hangs costs that cycle and the next one tries again
 
 **3. Config watcher loop** (`internal/server/config_watcher.go`)
@@ -555,7 +557,7 @@ HTTP API server that listens on a unix socket. Serves mission lifecycle endpoint
 - `repo_update_worker.go` — centralized repo update worker goroutine: processes update requests, runs `ForceUpdateRepo`, executes `postUpdateHook` when HEAD changes
 - `errors.go` — `writeError`, `writeJSON` helper functions for consistent JSON responses
 - `template_updater.go` — repo update loop (60-second interval, collects synced + active-mission repos, enqueues update requests)
-- `config_auto_commit.go` — config auto-commit loop (10-minute interval, git add/commit/push)
+- `config_auto_commit.go` — config auto-commit loop (10-minute interval, git add/commit, merge of remote commits, push)
 - `handle_crons.go` — cron CRUD endpoints (`GET /crons` list, `POST /crons` create with sleepGuard, `PATCH /crons/{name}` update, `DELETE /crons/{name}` remove). All mutations acquire the config lock, read-modify-write config.yml, update cachedConfig, and trigger cron sync to launchd
 - `handle_cron_logs.go` — cron log endpoint (`GET /crons/{id}/logs`)
 - `cron_syncer.go` — cron syncer: synchronizes `config.yml` cron jobs to macOS launchd plists in `~/Library/LaunchAgents/`, reconciles orphaned plists on startup, skips writes and reloads when plist content is unchanged. Each plist's PATH is the user's shell PATH when start-up resolution succeeded, else a fixed list (see "Shell PATH resolution at start")
@@ -801,7 +803,7 @@ Implemented in `internal/mission/mission.go:buildClaudeCmd` and `internal/wrappe
 
 ### Config auto-sync
 
-The `$AGENC_DIRPATH/config/` directory can optionally be a Git repo. The server's config auto-commit loop (`internal/server/config_auto_commit.go`) checks on a fixed interval: if there are uncommitted changes, it stages all and commits with a timestamped message; then it pushes any commits the remote lacks, including ones an earlier cycle failed to push (skipping push if no `origin` remote exists). This keeps agent configuration version-controlled without manual effort.
+The `$AGENC_DIRPATH/config/` directory can optionally be a Git repo. The server's config auto-commit loop (`internal/server/config_auto_commit.go`) checks on a fixed interval: if there are uncommitted changes, it stages all and commits with a timestamped message; then it brings in commits another machine pushed and pushes any commits the remote lacks, including ones an earlier cycle failed to push (skipping both if no `origin` remote exists). Remote commits that conflict with local ones are logged and left for a person to merge. This keeps agent configuration version-controlled without manual effort.
 
 ### Shell PATH resolution at start
 

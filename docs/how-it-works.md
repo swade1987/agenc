@@ -113,7 +113,7 @@ The server
 The **server** is a background process that keeps everything running. Its background loops include:
 
 - **Repo sync** (every 60 seconds): fetches and fast-forwards the repos in the library, so new missions start from fresh code without a slow `git clone`. A repo that cannot be refreshed for two hours raises a notification
-- **Config auto-commit** (every 10 minutes): if `$AGENC_DIRPATH/config/` is a Git repository, commits and pushes your changes so your configuration stays versioned
+- **Config auto-commit** (every 10 minutes): if `$AGENC_DIRPATH/config/` is a Git repository, commits your changes, brings in changes pushed from another machine, and pushes, so your configuration stays versioned
 - **Config watcher** (on change): applies changes to `config.yml` without a server restart
 - **Keybindings writer** (every 5 minutes): regenerates the tmux keybindings to pick up palette command changes. Under `terminalBackend: rex`, `agenc rex inject` installs the same keys into Rex
 - **Idle timeout**: stops unattended missions (started with `--headless`, or by a cron job) that have been idle for 30 minutes. A mission you started yourself is never stopped by it

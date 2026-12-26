@@ -321,6 +321,14 @@ The push step is skipped if the repository has no `origin` remote — so a purel
 
 If a push fails, for example because the machine is offline, the server pushes again every 10 minutes until it succeeds, even if the configuration has not changed since. The same applies to commits you make in the config directory yourself: they are pushed in the next cycle.
 
+### Sharing the config between machines
+
+If another machine has pushed to the same repository, the next cycle brings its commits in, with a merge commit when both sides have changed, and then pushes. This needs Git 2.38 or later and a branch that tracks a branch on `origin`, which a cloned repository has.
+
+If the two sides changed the same lines, the server leaves the config directory as it is, pushes nothing, and logs which files conflict. It checks again every 10 minutes, but the two sides stay apart until you merge them: run `git pull --no-rebase` in the config directory, resolve the conflict, and commit. The server does nothing in the directory while your merge or rebase is in progress.
+
+### Timeouts
+
 Each Git command in this step, including any Git hook it runs, is stopped after 10 minutes, and the server tries again in the next cycle. `agenc server logs print` shows when that happened.
 
 ### First-run setup
