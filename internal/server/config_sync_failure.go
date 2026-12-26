@@ -2,7 +2,9 @@ package server
 
 import (
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,12 +16,29 @@ import (
 // across server restarts. It has no slashes, so no repo name can equal it.
 const configSyncRecordName = "agenc-config"
 
-// Reasons the config directory stops syncing until a person steps in. Used as
-// the recorded reason and, after "config_sync.", as the notification kind.
+// Reasons the config directory stops syncing. Used as the recorded reason and,
+// after "config_sync.", as the notification kind.
 const (
 	configSyncReasonConflict   = "conflict"
 	configSyncReasonUnreadable = "unreadable"
+	// The next two are posted when every fetch, or every push, has failed for
+	// longer than fetchFailureGrace.
+	configSyncReasonFetchFailing = "fetch_failing"
+	configSyncReasonPushFailing  = "push_failing"
 )
+
+func titleForConfigSyncFailure(reason string) string {
+	switch reason {
+	case configSyncReasonUnreadable:
+		return "AgenC config is not syncing: the merged config.yml cannot be read"
+	case configSyncReasonFetchFailing:
+		return "AgenC config is not syncing: it cannot be fetched from the remote"
+	case configSyncReasonPushFailing:
+		return "AgenC config is not syncing: it cannot be pushed to the remote"
+	default:
+		return "AgenC config is not syncing: it conflicts with the remote"
+	}
+}
 
 // configMergeWithoutCommitCommand merges the remote's commits but stops before
 // the commit even when they would fast-forward. The auto-commit leaves a merge
@@ -39,14 +58,10 @@ func (s *Server) reportConfigSyncFailure(reason, detail string) {
 		return
 	}
 
-	title := "AgenC config is not syncing: it conflicts with the remote"
-	if reason == configSyncReasonUnreadable {
-		title = "AgenC config is not syncing: the merged config.yml cannot be read"
-	}
 	notification := &database.Notification{
 		ID:           uuid.New().String(),
 		Kind:         "config_sync." + reason,
-		Title:        title,
+		Title:        titleForConfigSyncFailure(reason),
 		BodyMarkdown: detail,
 	}
 	record := &database.WriteableCopyPause{
@@ -69,15 +84,34 @@ func (s *Server) reportConfigSyncFailure(reason, detail string) {
 	}
 }
 
+// reportConfigRemoteFailure adds one failed fetch or push to run, and notifies
+// once the run has outlasted fetchFailureGrace. An ordinary offline spell fails
+// the same way and needs nobody.
+func (s *Server) reportConfigRemoteFailure(run *fetchFailureRun, reason, configDirpath, output string, gitErr error) {
+	*run = extendFetchFailureRun(*run, time.Now())
+	if run.last.Sub(run.since) < fetchFailureGrace {
+		return
+	}
+	// %#s is stacktrace's one-line form: the error without the Go trace.
+	evidence := trimGitOutputTail(strings.TrimSpace(fmt.Sprintf("%s\n%#s", output, gitErr)))
+	s.reportConfigSyncFailure(reason, buildConfigRemoteFailureDetail(reason, configDirpath, run.since, evidence))
+}
+
+func (s *Server) forgetConfigPushFailures() {
+	s.configPushFailures = fetchFailureRun{}
+	s.clearConfigSyncFailure(configSyncReasonPushFailing)
+}
+
 // clearConfigSyncFailure marks the notification about a failed config sync as
-// read and forgets the failure, so that a later one is reported again.
-func (s *Server) clearConfigSyncFailure() {
+// read and forgets the failure, so that a later one is reported again. It does
+// nothing unless the recorded reason is one of reasons.
+func (s *Server) clearConfigSyncFailure(reasons ...string) {
 	existing, err := s.db.GetPause(configSyncRecordName)
 	if err != nil {
 		s.logger.Printf("Config auto-commit: failed to read the recorded sync failure: %v", err)
 		return
 	}
-	if existing == nil {
+	if existing == nil || !slices.Contains(reasons, existing.PausedReason) {
 		return
 	}
 	// In this order, a failure here leaves the record for the next cycle to clear.
@@ -89,7 +123,7 @@ func (s *Server) clearConfigSyncFailure() {
 		s.logger.Printf("Config auto-commit: %v", err)
 		return
 	}
-	s.logger.Println("Config auto-commit: the config has caught up with the remote, clearing the sync failure")
+	s.logger.Printf("Config auto-commit: the sync failure is over (%s), marked its notification as read", existing.PausedReason)
 }
 
 func buildConfigConflictDetail(configDirpath, conflicts string) string {
@@ -106,6 +140,27 @@ func buildConfigUnreadableDetail(configDirpath, parseError string) string {
 		"What is wrong with it", parseError,
 		configMergeWithoutCommitCommand,
 		"Correct `config.yml`, then `git add` it and run `git commit`. If git says there is a conflict, resolve that first.")
+}
+
+func buildConfigRemoteFailureDetail(reason, configDirpath string, since time.Time, evidence string) string {
+	command := "git fetch origin"
+	effect := "config changes made here stay here, and changes made on other machines do not arrive"
+	if reason == configSyncReasonPushFailing {
+		command = "git push"
+		effect = "config changes made here are committed on this machine but do not reach the others"
+	}
+	var sb strings.Builder
+	sb.WriteString("# AgenC's config has stopped syncing\n\n")
+	sb.WriteString(fmt.Sprintf("**Path:** %s\n\n", configDirpath))
+	sb.WriteString(fmt.Sprintf("**Failing since:** %s\n\n", since.UTC().Format(time.RFC3339)))
+	sb.WriteString(fmt.Sprintf("Every `%s` has failed since then. Until one succeeds, %s.\n\n", command, effect))
+	sb.WriteString(fmt.Sprintf("## What git said\n\n```\n%s\n```\n\n", evidence))
+	sb.WriteString(fmt.Sprintf("## How to resolve\n\nIf this machine has simply been offline, nothing. Otherwise run this and fix what it reports:\n\n"+
+		"```\ncd '%s'\n%s\n```\n\n", configDirpath, command))
+	sb.WriteString("Expired credentials, a remote that was moved or deleted, and a remote that refuses the push are the usual causes.\n\n")
+	sb.WriteString(fmt.Sprintf("AgenC tries again every %d minutes. This is the only notification you will get for this problem, "+
+		"and it is marked as read once that works again.\n", int(configAutoCommitInterval.Minutes())))
+	return sb.String()
 }
 
 func buildConfigSyncFailureDetail(configDirpath, cause, evidenceHeading, evidence, command, nextStep string) string {

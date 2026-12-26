@@ -106,6 +106,13 @@ type Server struct {
 	repoUpdateFailuresMu sync.Mutex
 	repoUpdateFailures   map[string]repoUpdateFailure
 
+	// configFetchFailures and configPushFailures are the config directory's
+	// current runs of failed fetches and of failed pushes. See
+	// config_sync_failure.go. In-memory for the same reason. Only the config
+	// auto-commit loop uses them, so they need no lock.
+	configFetchFailures fetchFailureRun
+	configPushFailures  fetchFailureRun
+
 	// syncPasses records, per writeable copy, when a sync pass last ended, and
 	// runningSyncPasses when each one in progress started, for the watchdog that
 	// notices when passes stop. See writeable_copies_watchdog.go. In-memory for the same

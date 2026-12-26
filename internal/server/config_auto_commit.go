@@ -99,7 +99,7 @@ func (s *Server) runConfigAutoCommitCycle(ctx context.Context) {
 	if !s.catchUpConfigWithRemote(ctx, configDirpath) {
 		return
 	}
-	s.clearConfigSyncFailure()
+	s.clearConfigSyncFailure(configSyncReasonConflict, configSyncReasonUnreadable)
 	s.pushConfigCommits(ctx, configDirpath)
 }
 
@@ -150,8 +150,11 @@ func (s *Server) commitConfigChanges(ctx context.Context, configDirpath string) 
 func (s *Server) catchUpConfigWithRemote(ctx context.Context, configDirpath string) bool {
 	if output, err := runConfigGit(ctx, configDirpath, "fetch", "origin"); err != nil {
 		s.logger.Printf("Config auto-commit: git fetch failed: %v\n%s", err, output)
+		s.reportConfigRemoteFailure(&s.configFetchFailures, configSyncReasonFetchFailing, configDirpath, output, err)
 		return false
 	}
+	s.configFetchFailures = fetchFailureRun{}
+	s.clearConfigSyncFailure(configSyncReasonFetchFailing)
 
 	remoteHead, _, err := readConfigGit(ctx, configDirpath, "rev-parse", "--verify", "--quiet", "@{upstream}")
 	if err != nil {
@@ -295,13 +298,16 @@ func (s *Server) pushConfigCommits(ctx context.Context, configDirpath string) {
 		return
 	}
 	if unpushed == "" {
+		s.forgetConfigPushFailures()
 		return
 	}
 
 	if output, err := runConfigGit(ctx, configDirpath, "push"); err != nil {
 		s.logger.Printf("Config auto-commit: git push failed: %v\n%s", err, output)
+		s.reportConfigRemoteFailure(&s.configPushFailures, configSyncReasonPushFailing, configDirpath, output, err)
 		return
 	}
+	s.forgetConfigPushFailures()
 
 	s.logger.Println("Config auto-commit: pushed to remote")
 }
