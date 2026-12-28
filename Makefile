@@ -24,6 +24,11 @@ LDFLAGS := -X $(VERSION_PKG).Version=$(VERSION)
 # defaults /bin/sh to dash, so pin recipes to bash for macOS/Linux parity.
 SHELL := /bin/bash
 
+# Make runs a recipe line that names $(MAKE) even under `make -n`. A line that
+# also does real work, such as running a test script, calls $(SUBMAKE) instead,
+# so that `make -n` only prints it.
+SUBMAKE = $(MAKE)
+
 TEST_ENV_DIR := _test-env
 BUILD_DIR    := _build
 
@@ -259,7 +264,7 @@ e2e:
 	@E2E_LOCK_DIRPATH="$(dir $(TEST_ENV_PHYS_DIR))e2e.lock" scripts/e2e-env.sh $(MAKE) --no-print-directory e2e-unsandboxed
 
 e2e-unsandboxed: bin test-env
-	@scripts/e2e-test.sh; rc=$$?; scripts/e2e-palette-test.sh || rc=1; $(MAKE) test-env-clean; exit $$rc
+	@scripts/e2e-test.sh; rc=$$?; scripts/e2e-palette-test.sh || rc=1; $(SUBMAKE) test-env-clean; exit $$rc
 
 # Runs one script of your own in the same sanitised environment as `make e2e`, with a fresh test
 # environment that is torn down afterwards: make scenario SCRIPT=path/to/check.sh
@@ -271,8 +276,9 @@ scenario:
 	@E2E_LOCK_DIRPATH="$(dir $(TEST_ENV_PHYS_DIR))e2e.lock" scripts/e2e-env.sh $(MAKE) --no-print-directory scenario-unsandboxed SCRIPT="$(SCRIPT)"
 
 # Tears down first as well as last: a server left by an interrupted run would answer with the old
-# code. `set -m` gives the script its own process group, so when make is stopped the trap stops
-# everything the script started, and none of it can act on the next run's environment.
+# code. `set -m` gives the script its own process group, so whether the script ends or make is
+# stopped, everything the script started is stopped too, and none of it can act on the next run's
+# environment.
 scenario-unsandboxed: bin
 	@$(MAKE) test-env-clean
 	@$(MAKE) test-env
@@ -285,8 +291,8 @@ scenario-unsandboxed: bin
 		for _ in $$(seq 50); do kill -0 -- -$$pid 2>/dev/null || return; sleep 0.1; done; \
 		kill -KILL -- -$$pid 2>/dev/null; \
 	}; \
-	trap 'stop_script; $(MAKE) test-env-clean; exit 143' INT TERM; \
-	wait $$pid; rc=$$?; $(MAKE) test-env-clean; exit $$rc
+	trap 'stop_script; $(SUBMAKE) test-env-clean; exit 143' INT TERM; \
+	wait $$pid; rc=$$?; stop_script; $(SUBMAKE) test-env-clean; exit $$rc
 
 # Drives the tmux palette on a private tmux server; needs tmux >= 3.3, fzf and sqlite3.
 # Self-contained: it builds and tears down its own AgenC environment.
@@ -296,7 +302,7 @@ e2e-palette: bin
 # Runs the Rex smoke test against a private, throwaway Rex server (never the
 # developer's own); needs rex, jq, sqlite3 and perl. Tears the test env down.
 rex-smoke: bin
-	@scripts/rex-private-smoke.sh; rc=$$?; $(MAKE) test-env-clean; exit $$rc
+	@scripts/rex-private-smoke.sh; rc=$$?; $(SUBMAKE) test-env-clean; exit $$rc
 
 test-env:
 	@echo "Creating test environment at $(TEST_ENV_DIR)/ (-> $(TEST_ENV_PHYS_DIR))..."

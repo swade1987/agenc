@@ -3,7 +3,8 @@
 #
 # Usage: E2E_LOCK_DIRPATH=<dirpath> scripts/e2e-env.sh <command...>
 #
-# `make e2e` runs through this so its result does not depend on who invoked it:
+# `make e2e` and `make scenario` run through this so their result does not depend on
+# who invoked them:
 #   - every inherited AGENC_* and REX_* variable, plus TMUX and TMUX_PANE, is unset
 #     (an AgenC mission sets several; they change what the suite sees, and
 #     REX_SERVER is the socket of the developer's real Rex server);
@@ -58,7 +59,7 @@ trap 'on_signal -TERM 143' TERM
 
 # Take the lock before touching anything else.
 refuse() {
-    echo "another make e2e is already running in this checkout (pid $1); wait for it or stop it (lock: ${lock_dirpath})" >&2
+    echo "another make e2e or make scenario is already running in this checkout (pid $1); wait for it or stop it (lock: ${lock_dirpath})" >&2
     exit 1
 }
 mkdir -p "$(dirname "${lock_dirpath}")"

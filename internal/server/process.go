@@ -60,8 +60,10 @@ var stackFrameLine = regexp.MustCompile(`(?m)^ --- at .*\n?`)
 
 // StartServer re-executes the current binary as a background server process and
 // waits until it answers on socketFilepath. The child's stdout/stderr are
-// redirected to logFilepath, and its PID is written to pidFilepath. The error
-// says why the server did not start.
+// redirected to logFilepath, and its PID is written to pidFilepath unless that
+// already names a live process. If another server of the same directory is already
+// starting, the child exits and the wait is for that one. The error says why the
+// server did not start.
 func StartServer(logFilepath string, pidFilepath string, socketFilepath string) error {
 	executableFilepath, err := os.Executable()
 	if err != nil {
@@ -97,8 +99,13 @@ func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, s
 		return stacktrace.Propagate(err, "failed to start server process")
 	}
 
-	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(cmd.Process.Pid)), 0644); err != nil {
-		return stacktrace.Propagate(err, "failed to write PID file")
+	// This lets StopServer find a child that does not hold the lock yet. The one
+	// that takes the lock writes its own PID once it listens (see Server.Run), so leave alone a
+	// file that may already be its.
+	if !IsRunning(pidFilepath) {
+		if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(cmd.Process.Pid)), 0644); err != nil {
+			return stacktrace.Propagate(err, "failed to write PID file")
+		}
 	}
 
 	// The server outlives this process; the wait only notices one that dies
@@ -191,7 +198,7 @@ func StopServer(pidFilepath string, lockFilepath string) error {
 	_ = os.Remove(pidFilepath)
 
 	// Sweep for servers of THIS directory that the PID file does not name
-	// (e.g. StartServer overwrote it with a child that then lost the lock).
+	// (e.g. one from an older version, whose PID file a second start overwrote).
 	// Scoping by the directory's lock file is critical: every server holds
 	// its own directory's lock for its whole life, so the sweep can never
 	// reach another directory's server, even one run from the same binary
@@ -273,12 +280,21 @@ func isServerRunProcess(pid int) bool {
 // IsListening reports whether a server accepts connections on the given unix
 // socket, which it does before it is ready to answer them.
 func IsListening(socketFilepath string) bool {
+	return dialSocket(socketFilepath) == nil
+}
+
+// IsSocketForbidden reports whether this process may not connect to the given
+// unix socket, as in a sandbox, and so cannot tell whether a server listens.
+func IsSocketForbidden(socketFilepath string) bool {
+	return errors.Is(dialSocket(socketFilepath), os.ErrPermission)
+}
+
+func dialSocket(socketFilepath string) error {
 	conn, err := net.DialTimeout("unix", socketFilepath, 1*time.Second)
 	if err != nil {
-		return false
+		return err
 	}
-	_ = conn.Close()
-	return true
+	return conn.Close()
 }
 
 // IsReady reports whether a server answers its /health endpoint on the given

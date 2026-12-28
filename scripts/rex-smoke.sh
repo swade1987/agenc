@@ -3,14 +3,14 @@
 # through a real Rex server, end to end, and prints one PASS/FAIL line per
 # assertion. Exits non-zero on any FAIL.
 #
-# Manual tool only. It is NOT part of `make e2e`, because CI has no Rex. The
-# normal way to run it is
+# It is NOT part of `make e2e`, which hides Rex. CI runs it as a job of its own.
+# The normal way to run it is
 #
 #   make rex-smoke
 #
 # which builds the binary and runs it through scripts/rex-private-smoke.sh
-# against a private, throwaway Rex server whose PATH puts the stand-in claude
-# first, then tears the test env down. Run directly, from the repo root after
+# against a private, throwaway Rex server whose PATH holds only the stand-in
+# claude, then tears the test env down. Run directly, from the repo root after
 # `make bin`, it uses whatever Rex server REX_SERVER (or Rex's default) names,
 # which must already be running (this script never starts one: every rex call
 # passes --autostart=false):

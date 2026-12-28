@@ -2,6 +2,9 @@ package server
 
 import (
 	"bufio"
+	"errors"
+	"io"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +17,8 @@ import (
 	"time"
 
 	"github.com/mieubrisse/stacktrace"
+
+	"github.com/odyssey/agenc/internal/config"
 )
 
 func TestTryAcquireServerLock_FirstCallerSucceeds(t *testing.T) {
@@ -293,6 +298,39 @@ func TestStartServerCommand_UnreadyServerNamesTheLog(t *testing.T) {
 	}
 }
 
+func TestStartServerCommand_KeepsALiveServersPID(t *testing.T) {
+	serverDirpath := t.TempDir()
+	pidFilepath := filepath.Join(serverDirpath, "server.pid")
+	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = startServerCommand(exec.Command("/bin/sh", "-c", "exit 1"), filepath.Join(serverDirpath, "server.log"),
+		pidFilepath, filepath.Join(serverDirpath, "server.sock"))
+	if pid, _ := ReadPID(pidFilepath); pid != os.Getpid() {
+		t.Errorf("PID file names %d, want the live process %d", pid, os.Getpid())
+	}
+}
+
+func TestServerRun_LosingTheLockLeavesThePIDFileAlone(t *testing.T) {
+	agencDirpath := t.TempDir()
+	lock, err := tryAcquireServerLock(config.GetServerLockFilepath(agencDirpath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	pidFilepath := config.GetServerPIDFilepath(agencDirpath)
+	if err := os.WriteFile(pidFilepath, []byte("4242"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(agencDirpath, config.GetServerSocketFilepath(agencDirpath), log.New(io.Discard, "", 0))
+	if err := srv.Run(t.Context()); !errors.Is(err, ErrServerLocked) {
+		t.Fatalf("want ErrServerLocked, got: %v", err)
+	}
+	if pid, _ := ReadPID(pidFilepath); pid != 4242 {
+		t.Errorf("PID file names %d, want the lock holder's 4242", pid)
+	}
+}
+
 func TestIsListening_TellsASlowServerFromNone(t *testing.T) {
 	// /tmp keeps the path under macOS's 104-byte socket limit.
 	dirpath, err := os.MkdirTemp("/tmp", "agenc-listen")
@@ -314,5 +352,14 @@ func TestIsListening_TellsASlowServerFromNone(t *testing.T) {
 	}
 	if IsReady(socketFilepath) {
 		t.Error("called a server that never answers ready")
+	}
+	if IsSocketForbidden(socketFilepath) {
+		t.Error("called an open socket forbidden")
+	}
+	if err := os.Chmod(socketFilepath, 0); err != nil {
+		t.Fatal(err)
+	}
+	if IsListening(socketFilepath) || !IsSocketForbidden(socketFilepath) {
+		t.Error("missed that the socket may not be connected to")
 	}
 }

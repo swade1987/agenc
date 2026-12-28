@@ -5487,9 +5487,65 @@ check_start_failure_says_why "a server that exits at start-up says why" \
 check_start_failure_says_why "a server that cannot be launched says why" \
     "${noninteractive_blocked_dirpath}" "failed to create server directory"
 
+# 8. A command that failed before setup leaves the directory behind, but setup
+# has still not happened, so the setup run that follows says welcome. Declining
+# the config repo in it completes setup, so the next run does not say it again.
+# `script` gives each run the terminal it needs; the pauses let it ask first.
+decline_setup() {
+    { sleep 1; printf 'n\n'; sleep 1; printf 'n\n'; sleep 1; } \
+        | env -u TMUX -u AGENC_SKIP_SETUP TMUX_TMPDIR="${noninteractive_tmux_dirpath}" \
+            AGENC_DIRPATH="${noninteractive_unready_dirpath}" AGENC_TEST_ENV=1 \
+            CLAUDE_CONFIG_DIR="${noninteractive_unready_dirpath}/claude-config" \
+            script -q /dev/null "${repo_dirpath}/_build/agenc" config init 2>&1
+}
+run_test_output_contains "setup after a failed first command says welcome" \
+    "Welcome to agenc!" \
+    decline_setup
+run_test_output_contains "setup that was declined still offers a config repo" \
+    "Do you have an existing agenc config repo" \
+    decline_setup
+run_test_output_lacks "setup that was declined does not say welcome again" \
+    "Welcome to agenc!" \
+    decline_setup
+
+# 9. A PID file naming a live process is not proof of a server that listens: a
+# second command run while the first is still starting one sees exactly that. It
+# used to fail with "failed to connect to server". A stand-in process holds the
+# PID here, so the check does not depend on timing.
+noninteractive_starting_dirpath="${noninteractive_root_dirpath}/starting"
+mkdir -p "${noninteractive_starting_dirpath}/server"
+sleep 60 &
+noninteractive_standin_pid=$!
+echo "${noninteractive_standin_pid}" > "${noninteractive_starting_dirpath}/server/server.pid"
+run_test_output_contains "a command waits for a server that is not listening yet" \
+    "No sleep windows configured" \
+    export_skip_setup "${noninteractive_starting_dirpath}" config sleep ls
+kill "${noninteractive_standin_pid}" 2>/dev/null || true
+wait "${noninteractive_standin_pid}" 2>/dev/null || true
+
+# 10. Two first commands at the same moment both work, and the PID file names
+# the server that won, not the one that lost.
+noninteractive_pair_dirpath="${noninteractive_root_dirpath}/pair"
+total=$((total + 1))
+printf "  %-50s " "two first commands at once both work..."
+noninteractive_pair_exit=0
+export_skip_setup "${noninteractive_pair_dirpath}" config sleep ls >"${noninteractive_root_dirpath}/pair.out" 2>&1 &
+noninteractive_pair_pid=$!
+noninteractive_pair_output="$(export_skip_setup "${noninteractive_pair_dirpath}" config sleep ls 2>&1)" || noninteractive_pair_exit=1
+wait "${noninteractive_pair_pid}" || noninteractive_pair_exit=1
+noninteractive_pair_status="$(export_skip_setup "${noninteractive_pair_dirpath}" server status 2>&1)" || true
+if [ "${noninteractive_pair_exit}" -eq 0 ] && [[ "${noninteractive_pair_status}" == *"Server is running"* ]]; then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (outputs: ${noninteractive_pair_output} / $(cat "${noninteractive_root_dirpath}/pair.out") / ${noninteractive_pair_status})"
+    failed=$((failed + 1))
+fi
+
 # Teardown: stop anything those commands auto-started, then remove the
 # directories. server stop is a no-op for a directory that never had a server.
-for noninteractive_dirpath in "${noninteractive_skip_dirpath}" "${noninteractive_plain_dirpath}" "${noninteractive_first_dirpath}"; do
+for noninteractive_dirpath in "${noninteractive_skip_dirpath}" "${noninteractive_plain_dirpath}" "${noninteractive_first_dirpath}" \
+    "${noninteractive_starting_dirpath}" "${noninteractive_pair_dirpath}"; do
     if [ -d "${noninteractive_dirpath}" ]; then
         AGENC_SKIP_SETUP=1 agenc_in_fresh_dir "${noninteractive_dirpath}" server stop >/dev/null 2>&1 || true
     fi
