@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.1.3](https://github.com/swade1987/agenc/compare/v1.1.2...v1.1.3) (2026-12-28)
+
+
+### Bug Fixes
+
+* clear the small faults left over from the start-up fix ([#169](https://github.com/swade1987/agenc/issues/169)) ([1231cad](https://github.com/swade1987/agenc/commit/1231cad308c82c675752d64b9cf9d36222dba337))
+* **prime:** shorten the startup briefing so Claude Code loads all of it ([#167](https://github.com/swade1987/agenc/issues/167)) ([a99f0f9](https://github.com/swade1987/agenc/commit/a99f0f91b30f6f374fdfceff67f951355fe96d5e))
+* **server:** bring in another machine's config commits before pushing ([#163](https://github.com/swade1987/agenc/issues/163)) ([c2f17f2](https://github.com/swade1987/agenc/commit/c2f17f2330c7f71820ae81c9a7f66987fbf649e8))
+* **server:** notify when the config fetch or push keeps failing ([#165](https://github.com/swade1987/agenc/issues/165)) ([9635964](https://github.com/swade1987/agenc/commit/963596428040af24cffa7f5efc3c34da47c7e735))
+* **server:** notify when the config stops syncing and keep out one it cannot read ([#164](https://github.com/swade1987/agenc/issues/164)) ([989d2af](https://github.com/swade1987/agenc/commit/989d2afafd58cfa17b01b04a156b03575ed54ed3))
+* **server:** retry a failed config push and end a hung session summary ([#162](https://github.com/swade1987/agenc/issues/162)) ([d59e6bd](https://github.com/swade1987/agenc/commit/d59e6bd8126e8f7536c182977d3d36b51e57b13a))
+* **server:** start on the first command in a new directory and say why a start fails ([#168](https://github.com/swade1987/agenc/issues/168)) ([4db68e1](https://github.com/swade1987/agenc/commit/4db68e1c69e792dcc844c901e39728fbe223cc6a))
+* **tmux:** name the exact session in every session lookup ([#157](https://github.com/swade1987/agenc/issues/157)) ([6fc0935](https://github.com/swade1987/agenc/commit/6fc09352972f6172931cbb1bb5e10dc920a8488f))
+
 ## [1.1.2](https://github.com/swade1987/agenc/compare/v1.1.1...v1.1.2) (2026-12-23)
 
 
