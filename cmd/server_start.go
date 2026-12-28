@@ -38,13 +38,9 @@ func forkServer(agencDirpath string) error {
 		return nil
 	}
 
-	if err := server.ForkServer(logFilepath, pidFilepath); err != nil {
-		return stacktrace.Propagate(err, "failed to fork server")
-	}
-
 	socketFilepath := config.GetServerSocketFilepath(agencDirpath)
-	if err := server.WaitForReady(socketFilepath); err != nil {
-		return stacktrace.Propagate(err, "server process started but failed to become ready")
+	if err := server.StartServer(logFilepath, pidFilepath, socketFilepath); err != nil {
+		return stacktrace.Propagate(err, "failed to start the AgenC server")
 	}
 
 	newPID, _ := server.ReadPID(pidFilepath)
@@ -53,23 +49,30 @@ func forkServer(agencDirpath string) error {
 	return nil
 }
 
-// ensureServerRunning idempotently starts the server if not already running,
-// and waits for it to be ready to accept connections. Resolves the agenc
-// directory path internally via config.GetAgencDirpath().
-func ensureServerRunning() {
+// ensureServerRunning starts the server if it is not already running, waits for
+// it to be ready to accept connections, and says why if it cannot. Resolves the
+// agenc directory path internally via config.GetAgencDirpath().
+func ensureServerRunning() error {
 	agencDirpath, err := config.GetAgencDirpath()
 	if err != nil {
-		return
+		return stacktrace.Propagate(err, "failed to get agenc directory path")
 	}
 	cleanupDaemonDir(agencDirpath)
 	pidFilepath := config.GetServerPIDFilepath(agencDirpath)
-	if server.IsRunning(pidFilepath) {
-		return
+	socketFilepath := config.GetServerSocketFilepath(agencDirpath)
+	// A sandbox can hide a running server's PID and forbid writing its files,
+	// yet allow its socket, so a server that answers is enough.
+	if server.IsRunning(pidFilepath) || server.IsReady(socketFilepath) {
+		return nil
 	}
 	logFilepath := config.GetServerLogFilepath(agencDirpath)
-	if err := server.ForkServer(logFilepath, pidFilepath); err != nil {
-		return
+	if err := server.StartServer(logFilepath, pidFilepath, socketFilepath); err != nil {
+		// A server that is listening but slow to answer (a loaded machine, just
+		// after boot) has not failed: the caller's request waits for it.
+		if server.IsListening(socketFilepath) {
+			return nil
+		}
+		return stacktrace.Propagate(err, "failed to start the AgenC server")
 	}
-	socketFilepath := config.GetServerSocketFilepath(agencDirpath)
-	_ = server.WaitForReady(socketFilepath)
+	return nil
 }

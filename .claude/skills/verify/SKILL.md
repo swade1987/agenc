@@ -17,7 +17,6 @@ make scenario SCRIPT=<path to your script>
 That builds the binary, creates a new `_test-env/` (replacing any that is there), runs your script with `bash` from the repository root, and tears everything down. It exits non-zero when your script does, so without a failing check in the script the exit code says nothing: read the output. In the script:
 
 ```sh
-./_build/agenc-test server start        # first: the on-demand start CLAUDE.md describes fails in a new test environment
 ./_build/agenc-test config sleep add --days mon --start 22:00 --end 06:00; echo "exit $?"
 ./_build/agenc-test config sleep ls
 cat _test-env/server/server.log         # what the server did
@@ -25,7 +24,7 @@ cat _test-env/server/server.log         # what the server did
 
 **Use one script for the whole check, never `_build/agenc-test` straight from your shell.** You are probably inside an AgenC mission, whose shell carries `AGENC_*`, `TMUX` and Rex variables that point at the user's real sessions; `make scenario` removes them, as `make e2e` does. Never run `_build/agenc` here: it uses the user's own `~/.agenc`.
 
-`mission new` starts a real Claude process. `make scenario` removes the login token that `make test-env` copies in, but Claude may find the user's login another way, so use `mission new` only when the change is about missions, and give it no prompt that does work.
+`mission new` starts a real Claude process. `make scenario` removes the login token that `make test-env` copies in and any login in your environment, but Claude may find the user's login another way, so use `mission new` only when the change is about missions, and give it no prompt that does work.
 
 What counts as verified
 -----------------------

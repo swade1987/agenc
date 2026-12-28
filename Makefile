@@ -250,7 +250,7 @@ test: genprime
 	@echo "✓ Tests passed"
 
 # The suite runs through scripts/e2e-env.sh, which unsets inherited AGENC_*,
-# TMUX and REX_BLOCK variables, hides `rex` from PATH (opt in with E2E_REX_LIVE=1) and
+# TMUX and REX_* variables, hides `rex` from PATH (opt in with E2E_REX_LIVE=1) and
 # holds a per-checkout lock, so the result does not depend on the caller's
 # shell. The lock sits beside the test environment, in the same per-checkout
 # directory. Do not run e2e-unsandboxed directly: it inherits the raw environment.
@@ -264,19 +264,28 @@ e2e-unsandboxed: bin test-env
 # Runs one script of your own in the same sanitised environment as `make e2e`, with a fresh test
 # environment that is torn down afterwards: make scenario SCRIPT=path/to/check.sh
 # The script starts in the repository root and calls ./_build/agenc-test. The login token that
-# test-env copies from the real installation is removed first, as a check does not need it.
+# test-env copies from the real installation is removed first, and a login in the caller's
+# environment is not passed on, as a check does not need one.
 scenario:
 	@[ -f "$(SCRIPT)" ] || { echo "usage: make scenario SCRIPT=path/to/check.sh" >&2; exit 2; }
 	@E2E_LOCK_DIRPATH="$(dir $(TEST_ENV_PHYS_DIR))e2e.lock" scripts/e2e-env.sh $(MAKE) --no-print-directory scenario-unsandboxed SCRIPT="$(SCRIPT)"
 
 # Tears down first as well as last: a server left by an interrupted run would answer with the old
-# code. The trap stops the script when make is stopped, so it cannot act on the next run's environment.
+# code. `set -m` gives the script its own process group, so when make is stopped the trap stops
+# everything the script started, and none of it can act on the next run's environment.
 scenario-unsandboxed: bin
 	@$(MAKE) test-env-clean
 	@$(MAKE) test-env
 	@rm -f "$(TEST_ENV_DIR)/cache/oauth-token"
-	@bash "$(SCRIPT)" & pid=$$!; \
-	trap 'kill $$pid $$(pgrep -P $$pid) 2>/dev/null; $(MAKE) test-env-clean; exit 143' INT TERM; \
+	@set -m; \
+	env -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN bash "$(SCRIPT)" </dev/null & pid=$$!; \
+	set +m; \
+	stop_script() { \
+		kill -TERM -- -$$pid 2>/dev/null; \
+		for _ in $$(seq 50); do kill -0 -- -$$pid 2>/dev/null || return; sleep 0.1; done; \
+		kill -KILL -- -$$pid 2>/dev/null; \
+	}; \
+	trap 'stop_script; $(MAKE) test-env-clean; exit 143' INT TERM; \
 	wait $$pid; rc=$$?; $(MAKE) test-env-clean; exit $$rc
 
 # Drives the tmux palette on a private tmux server; needs tmux >= 3.3, fzf and sqlite3.

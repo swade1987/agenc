@@ -4,10 +4,12 @@
 # Usage: E2E_LOCK_DIRPATH=<dirpath> scripts/e2e-env.sh <command...>
 #
 # `make e2e` runs through this so its result does not depend on who invoked it:
-#   - every inherited AGENC_* variable, plus TMUX, TMUX_PANE and REX_BLOCK, is unset
-#     (an AgenC mission sets several; they change what the suite sees);
-#   - `rex` is hidden from PATH unless E2E_REX_LIVE=1, so the suite cannot
-#     reach a developer's real Rex server and sees what CI sees;
+#   - every inherited AGENC_* and REX_* variable, plus TMUX and TMUX_PANE, is unset
+#     (an AgenC mission sets several; they change what the suite sees, and
+#     REX_SERVER is the socket of the developer's real Rex server);
+#   - `rex` is hidden from PATH, so the suite cannot reach that server and sees
+#     what CI sees. E2E_REX_LIVE=1 keeps `rex` and every REX_* variable but
+#     REX_BLOCK;
 #   - one run at a time per checkout (the lock), because two runs share one
 #     test environment.
 # Runs under macOS's bash 3.2 as well as Linux bash.
@@ -103,10 +105,16 @@ echo "$$" > "${pid_filepath}"
 # Read the opt-in before the AGENC_ sweep below removes it.
 rex_live="${E2E_REX_LIVE:-}"
 
-# Unset every AGENC_* variable, plus TMUX, TMUX_PANE and REX_BLOCK.
+# With the opt-in, the variables saying which Rex server to use stay.
+rex_pattern='REX_'
+if [ "${rex_live}" = "1" ]; then
+    rex_pattern='REX_BLOCK$'
+fi
+
+# Unset every AGENC_* and REX_* variable, plus TMUX and TMUX_PANE.
 while IFS= read -r name; do
     unset "${name}"
-done < <(compgen -e | grep -E '^(AGENC_|TMUX$|TMUX_PANE$|REX_BLOCK$)' || true)
+done < <(compgen -e | grep -E "^(AGENC_|TMUX\$|TMUX_PANE\$|${rex_pattern})" || true)
 
 # Replace each PATH entry holding an executable rex with a directory of symlinks
 # to everything in it except rex. Entries that are relative, missing or without

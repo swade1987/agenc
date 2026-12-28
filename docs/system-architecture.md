@@ -112,7 +112,7 @@ Current endpoints:
 - `POST /stash/push` — snapshot all running missions and their tmux links, then stop them
 - `POST /stash/pop` — restore missions from a stash file, re-link into terminal sessions (tmux or Rex)
 
-The server is forked by `agenc server start` (or auto-started by CLI commands via `ensureServerRunning`) and detaches from the parent terminal via `setsid`. It performs graceful shutdown on SIGTERM/SIGINT: stops accepting new connections, drains in-flight requests, stops background loops, cleans up the socket file.
+The server is forked by `agenc server start` (or auto-started by CLI commands via `ensureServerRunning`, which reports why a start failed) and detaches from the parent terminal via `setsid`. It performs graceful shutdown on SIGTERM/SIGINT: stops accepting new connections, drains in-flight requests, stops background loops, cleans up the socket file.
 ### Background loops
 
 The server runs fourteen concurrent background goroutines, plus a fifteenth in the test environment only:
@@ -553,7 +553,7 @@ Claude configuration building.
 HTTP API server that listens on a unix socket. Serves mission lifecycle endpoints and runs background maintenance loops.
 
 - `server.go` — `Server` struct (its `terminal` field is the `terminal.Backend` that mission pane and window operations go through; `NewServer` picks it once, from `config.yml`'s `terminalBackend` — `internal/tmux` by default, `internal/rex` for `rex` — so changing the key takes effect only after `agenc server stop`. It reads that one key leniently via `config.ReadTerminalBackend`, so an unrelated config error cannot switch a Rex server to tmux; a missing, unknown or unparseable value falls back to tmux), `NewServer`, `Run` (starts HTTP listener, background loops, graceful shutdown on context cancellation), `registerRoutes`, `handleHealth`
-- `process.go` — server lifecycle: `ForkServer` (re-executes binary as detached process via setsid), `ReadPID`, `IsRunning`, `IsProcessRunning`, `StopServer` (SIGTERM then SIGKILL), `IsServerProcess` (env var check)
+- `process.go` — server lifecycle: `StartServer` (re-executes binary as detached process via setsid, waits until it answers, reports why it did not), `IsReady`, `ReadPID`, `IsRunning`, `IsProcessRunning`, `StopServer` (SIGTERM then SIGKILL), `IsServerProcess` (env var check)
 - `client.go` — `Client` struct with `Get`, `Post`, `Delete`, `Patch` methods for CLI-to-server and wrapper-to-server communication over the unix socket. High-level API: `ListMissions`, `GetMission`, `CreateMission`, `UpdateMission`, `StopMission`, `DeleteMission`, `ArchiveMission`, `UnarchiveMission`, `Heartbeat`, `RecordPrompt`, `NotifyStatusChanged`, `ReloadMission`, `ListRepos`, `AddRepo`, `RemoveRepo`, `ListCrons`, `CreateCron`, `UpdateCron`, `DeleteCron`, `GetHealth`, `GetDoctor`. An HTTP error status comes back as a `ResponseError` carrying the status code; `IsNotFound` tests for a 404
 - `missions.go` — mission CRUD endpoints, wrapper process management (stop/reload/delete), in-place reload (`reloadMissionInPlace`: `RespawnPane` stops the old wrapper and restarts the pane, and a changed pane ID is persisted), transient field enrichment (queries each running wrapper's `GET /status` endpoint for `ClaudeState`, checks `.adjutant` marker for `IsAdjutant`)
 - `repos.go` — repo management endpoints (`GET /repos` list with synced status, `POST /repos` clone and configure, `DELETE /repos/` remove from disk and config) and push-event endpoint (enqueues repo update, returns 202 Accepted)

@@ -5452,9 +5452,44 @@ run_test_output_contains "config init notes AGENC_SKIP_SETUP skipped setup" \
     "Setup skipped because AGENC_SKIP_SETUP=1" \
     export_skip_setup "${noninteractive_skip_dirpath}" config init
 
+# 6. The first command ever run in a directory starts the server itself. It used
+# to fail with only "failed to connect to server", because server/ did not exist
+# yet and the reason the start failed was dropped.
+noninteractive_first_dirpath="${noninteractive_root_dirpath}/first"
+run_test_output_contains "first command in a new directory starts the server" \
+    "No sleep windows configured" \
+    export_skip_setup "${noninteractive_first_dirpath}" config sleep ls
+
+# 7. When the server cannot start, the command fails and says why: once because
+# the server process gave up, once because it could not be launched at all.
+noninteractive_unready_dirpath="${noninteractive_root_dirpath}/unready"
+noninteractive_blocked_dirpath="${noninteractive_root_dirpath}/blocked"
+mkdir -p "${noninteractive_blocked_dirpath}"
+touch "${noninteractive_blocked_dirpath}/server"
+check_start_failure_says_why() {
+    local name="${1}" agenc_dirpath="${2}" reason="${3}"
+    local start_failure_exit=0 start_failure_output
+    total=$((total + 1))
+    printf "  %-50s " "${name}..."
+    start_failure_output="$(agenc_in_fresh_dir "${agenc_dirpath}" config sleep ls 2>&1)" || start_failure_exit=$?
+    if [ "${start_failure_exit}" -eq 1 ] \
+        && [[ "${start_failure_output}" == *"failed to start the AgenC server"* ]] \
+        && [[ "${start_failure_output}" == *"${reason}"* ]]; then
+        echo "PASS"
+        passed=$((passed + 1))
+    else
+        echo "FAIL (exit ${start_failure_exit}, output: ${start_failure_output})"
+        failed=$((failed + 1))
+    fi
+}
+check_start_failure_says_why "a server that exits at start-up says why" \
+    "${noninteractive_unready_dirpath}" "configuration is incomplete"
+check_start_failure_says_why "a server that cannot be launched says why" \
+    "${noninteractive_blocked_dirpath}" "failed to create server directory"
+
 # Teardown: stop anything those commands auto-started, then remove the
 # directories. server stop is a no-op for a directory that never had a server.
-for noninteractive_dirpath in "${noninteractive_skip_dirpath}" "${noninteractive_plain_dirpath}"; do
+for noninteractive_dirpath in "${noninteractive_skip_dirpath}" "${noninteractive_plain_dirpath}" "${noninteractive_first_dirpath}"; do
     if [ -d "${noninteractive_dirpath}" ]; then
         AGENC_SKIP_SETUP=1 agenc_in_fresh_dir "${noninteractive_dirpath}" server stop >/dev/null 2>&1 || true
     fi

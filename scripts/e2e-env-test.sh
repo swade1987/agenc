@@ -64,6 +64,17 @@ else
     pass "TMUX, TMUX_PANE and REX_BLOCK are unset"
 fi
 
+# 1c. So is every other REX_ variable: REX_SERVER is the socket of the caller's
+# real Rex server.
+out="$(REX_SERVER=unix:///x REX_SESSION=session:y REX_CONFIG=/z run_wrapper "${fixture_dirpath}/l1c" /usr/bin/env 2>&1)"
+if ! echo "${out}" | grep '^PATH=' >/dev/null; then
+    fail "inherited REX_ variables are unset (command did not run: ${out})"
+elif echo "${out}" | grep '^REX_' >/dev/null; then
+    fail "inherited REX_ variables are unset"
+else
+    pass "inherited REX_ variables are unset"
+fi
+
 # 2. rex is hidden, the other tool in the same directory is not.
 out="$(run_wrapper "${fixture_dirpath}/l2" /bin/sh -c 'command -v rex; command -v faketool' 2>&1)"
 if has_basename "${out}" rex || ! has_basename "${out}" faketool; then
@@ -83,6 +94,15 @@ if has_basename "${out}" rex; then
     pass "E2E_REX_LIVE=1 keeps rex"
 else
     fail "E2E_REX_LIVE=1 keeps rex (got: ${out})"
+fi
+
+# 3b. It keeps the variables saying which Rex server to use, but not the
+# caller's own block.
+out="$(E2E_REX_LIVE=1 REX_SERVER=unix:///x REX_BLOCK=block:y run_wrapper "${fixture_dirpath}/l3b" /usr/bin/env 2>&1)"
+if echo "${out}" | grep '^REX_SERVER=unix:///x$' >/dev/null && ! echo "${out}" | grep '^REX_BLOCK=' >/dev/null; then
+    pass "E2E_REX_LIVE=1 keeps REX_SERVER, not REX_BLOCK"
+else
+    fail "E2E_REX_LIVE=1 keeps REX_SERVER, not REX_BLOCK (got: ${out})"
 fi
 
 # 4. A second wrapper refuses while the first holds the lock.
