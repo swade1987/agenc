@@ -60,9 +60,15 @@ func ensureServerRunning() error {
 	cleanupDaemonDir(agencDirpath)
 	pidFilepath := config.GetServerPIDFilepath(agencDirpath)
 	socketFilepath := config.GetServerSocketFilepath(agencDirpath)
-	// A sandbox can hide a running server's PID and forbid writing its files,
-	// yet allow its socket, so a server that answers is enough.
-	if server.IsRunning(pidFilepath) || server.IsReady(socketFilepath) {
+	// A PID alone is not enough: a server that another command has just started
+	// has one before it listens. A server that answers is enough without one: a
+	// sandbox can hide its PID and forbid writing its files, yet allow its socket.
+	// Where the socket itself is forbidden, waiting would not help: the caller's
+	// request says so at once.
+	if server.IsRunning(pidFilepath) && (server.IsListening(socketFilepath) || server.IsSocketForbidden(socketFilepath)) {
+		return nil
+	}
+	if server.IsReady(socketFilepath) {
 		return nil
 	}
 	logFilepath := config.GetServerLogFilepath(agencDirpath)

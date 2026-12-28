@@ -8,9 +8,13 @@
 #   - makes a short work directory W (macOS caps a Unix socket path at 104
 #     bytes) holding the server's runtime dir, home, state, an empty init.lua,
 #     and bin/claude, the stand-in from scripts/testdata;
-#   - starts `rex server run` under `env -i`, with a PATH that puts W/bin first
-#     and no AGENC_*, TMUX* or REX_* variable from the caller, so no block can
-#     see the caller's mission (#29) or find the real claude;
+#   - starts `rex server run` under `env -i`, with a PATH of W/bin and the usual
+#     directories with any claude left out, and no AGENC_*, TMUX* or REX_*
+#     variable from the caller, so no block can see the caller's mission (#29)
+#     or find the real claude;
+#   - gives that server zsh startup files of its own, because Rex runs a block's
+#     command through a login shell, and the developer's startup files or
+#     macOS's path_helper would put a real claude back on PATH;
 #   - proves, before the smoke, that a block's `which -a claude` prints only
 #     W/bin/claude, because a real claude would start real Claude Code sessions
 #     on the developer's account;
@@ -92,12 +96,32 @@ mkdir -p "${work_dirpath}/run" "${work_dirpath}/home" "${work_dirpath}/state" "$
 cp "${script_dirpath}/testdata/rex-standin-claude" "${work_dirpath}/bin/claude"
 chmod +x "${work_dirpath}/bin/claude"
 
+# In place of a directory that holds a claude, the PATH gets a directory of links
+# to everything else in it, since rex or fzf may live beside that claude.
+blocks_path="${work_dirpath}/bin"
+for dirpath in "$(dirname "${rex_filepath}")" /usr/local/bin /usr/bin /bin /usr/sbin /sbin; do
+    if [ -e "${dirpath}/claude" ]; then
+        links_dirpath="$(mktemp -d "${work_dirpath}/links.XXXXXX")" || die "mktemp failed"
+        ln -s "${dirpath}"/* "${links_dirpath}/"
+        rm "${links_dirpath}/claude"
+        dirpath="${links_dirpath}"
+    fi
+    blocks_path="${blocks_path}:${dirpath}"
+done
+# zsh reads these instead of the developer's own. .zprofile and .zshrc run after
+# /etc/zprofile and /etc/zshrc, which can reorder PATH.
+zsh_dirpath="${work_dirpath}/zsh"
+mkdir -p "${zsh_dirpath}"
+for name in .zshenv .zprofile .zshrc; do
+    printf "export PATH='%s'\n" "${blocks_path}" > "${zsh_dirpath}/${name}"
+done
+
 server_log_filepath="${work_dirpath}/server.log"
 env -i \
     HOME="${HOME}" USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}" \
-    SHELL="${SHELL:-/bin/zsh}" TERM="${TERM:-xterm-256color}" LANG="${LANG:-en_US.UTF-8}" \
+    SHELL=/bin/zsh ZDOTDIR="${zsh_dirpath}" TERM="${TERM:-xterm-256color}" LANG="${LANG:-en_US.UTF-8}" \
     REX_RUNTIME_DIR="${work_dirpath}/run" REX_HOME="${work_dirpath}/home" REX_CONFIG="${work_dirpath}/init.lua" \
-    PATH="${work_dirpath}/bin:$(dirname "${rex_filepath}"):/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+    PATH="${blocks_path}" \
     "${rex_filepath}" --autostart=false server run \
         --state-dir "${work_dirpath}/state" --restore=false --config "${work_dirpath}/init.lua" \
     > "${server_log_filepath}" 2>&1 &

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -311,6 +312,22 @@ func (s *Server) Run(ctx context.Context) error {
 		listener.Close()
 		return stacktrace.Propagate(err, "failed to set socket permissions")
 	}
+
+	// Replace whatever PID a start left here: of several starts at once, this
+	// server is the one that won. Written only now that it listens, because by
+	// then the other starts have written theirs. Removed before the lock is
+	// released, so it cannot take away the next server's file.
+	pidFilepath := config.GetServerPIDFilepath(s.agencDirpath)
+	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(os.Getpid())), 0644); err != nil {
+		listener.Close()
+		return stacktrace.Propagate(err, "failed to write PID file")
+	}
+	defer func() {
+		// A replaced agenc directory's PID file belongs to the server now serving it.
+		if s.OwnsAgencDir() {
+			_ = os.Remove(pidFilepath)
+		}
+	}()
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)

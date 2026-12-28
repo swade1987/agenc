@@ -116,7 +116,7 @@ while [ ! -f "${lock4}/pid" ] && [ "${waited}" -lt 100 ]; do
 done
 out="$(run_wrapper "${lock4}" true 2>&1)"
 rc=$?
-expected="another make e2e is already running in this checkout (pid "
+expected="another make e2e or make scenario is already running in this checkout (pid "
 if [ "${rc}" -eq 1 ] && echo "${out}" | grep -F "${expected}" >/dev/null \
     && echo "${out}" | grep -F "); wait for it or stop it" >/dev/null; then
     pass "second wrapper refuses while lock is held"
@@ -166,6 +166,17 @@ if [ -e "${fixture_dirpath}/l6" ]; then
     fail "lock released on exit"
 else
     pass "lock released on exit"
+fi
+
+# 7. `make -n scenario` prints the script's command without running the script.
+# The inner target is called directly, so this needs no lock.
+scenario_filepath="${fixture_dirpath}/scenario.sh"
+echo "touch '${fixture_dirpath}/scenario-ran'" > "${scenario_filepath}"
+out="$(make -n -C "${script_dirpath}/.." scenario-unsandboxed SCRIPT="${scenario_filepath}" 2>&1)"
+if echo "${out}" | grep -F "bash \"${scenario_filepath}\"" >/dev/null && [ ! -e "${fixture_dirpath}/scenario-ran" ]; then
+    pass "make -n scenario does not run the script"
+else
+    fail "make -n scenario does not run the script (got: ${out})"
 fi
 
 if [ "${failures}" -gt 0 ]; then

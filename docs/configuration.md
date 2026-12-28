@@ -340,7 +340,7 @@ Each Git command in this step, including any Git hook it runs, is stopped after 
 
 ### First-run setup
 
-On the very first run, if stdin is a TTY, agenc prompts you to optionally clone an existing config repo:
+On the first run that can set agenc up, which needs stdin to be a TTY, agenc prompts you to optionally clone an existing config repo:
 
 ```
 Welcome to agenc! Setting up for the first time.

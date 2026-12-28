@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 
 	"github.com/mieubrisse/stacktrace"
@@ -34,12 +33,6 @@ func runServerRun(cmd *cobra.Command, args []string) error {
 	agencDirpath, err := ensureConfigured()
 	if err != nil {
 		return err
-	}
-
-	pidFilepath := config.GetServerPIDFilepath(agencDirpath)
-
-	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(os.Getpid())), 0644); err != nil {
-		return stacktrace.Propagate(err, "failed to write PID file")
 	}
 
 	logFilepath := config.GetServerLogFilepath(agencDirpath)
@@ -74,10 +67,6 @@ func runServerRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// A replaced agenc directory's PID file belongs to the server now serving it.
-	if srv.OwnsAgencDir() {
-		_ = os.Remove(pidFilepath)
-	}
 	logger.Println("Server exited")
 
 	return nil

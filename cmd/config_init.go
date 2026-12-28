@@ -91,11 +91,8 @@ func ensureConfigured() (string, error) {
 	// must exist, but it deliberately stays a plain directory rather than a git
 	// repo, so a later interactive 'config init' can still offer a real one.
 	if shouldSkipSetup(os.Getenv) {
-		if err := os.MkdirAll(configDirpath, 0755); err != nil {
-			return "", stacktrace.Propagate(err, "failed to create config directory")
-		}
-		if err := config.EnsureConfigFile(dirpath); err != nil {
-			return "", stacktrace.Propagate(err, "failed to seed config file")
+		if err := ensureDefaultConfig(dirpath); err != nil {
+			return "", err
 		}
 		return dirpath, nil
 	}
@@ -110,9 +107,16 @@ func ensureConfigured() (string, error) {
 
 	reader := bufio.NewReader(os.Stdin)
 
-	_, err = setupConfigRepo(reader, configDirpath)
+	cloned, err := setupConfigRepo(reader, configDirpath)
 	if err != nil {
 		return "", stacktrace.Propagate(err, "config repo setup failed")
+	}
+	if !cloned {
+		// Declined: go on with the default config, which also records that the
+		// first run is over (see config.IsFirstRun).
+		if err := ensureDefaultConfig(dirpath); err != nil {
+			return "", err
+		}
 	}
 	// Check authentication. Under State Y, native Claude auth (claude auth login)
 	// is the default — EnsureClaudeAuth only validates a pre-configured token if
@@ -130,6 +134,18 @@ func ensureConfigured() (string, error) {
 	}
 
 	return dirpath, nil
+}
+
+// ensureDefaultConfig creates the config directory and its seed file, as a plain
+// directory, unless they exist.
+func ensureDefaultConfig(agencDirpath string) error {
+	if err := os.MkdirAll(config.GetConfigDirpath(agencDirpath), 0755); err != nil {
+		return stacktrace.Propagate(err, "failed to create config directory")
+	}
+	if err := config.EnsureConfigFile(agencDirpath); err != nil {
+		return stacktrace.Propagate(err, "failed to seed config file")
+	}
+	return nil
 }
 
 // shouldSkipSetup reports whether the caller opted out of first-run setup.
