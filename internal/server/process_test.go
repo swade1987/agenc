@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestTryAcquireServerLock_FirstCallerSucceeds(t *testing.T) {
@@ -225,4 +227,63 @@ func processAlive(pid int) bool {
 		return false
 	}
 	return len(out) > 0 && out[0] != 'Z'
+}
+
+const startTimeoutForTest = 3 * time.Second
+
+// startCommandForTest runs startServerCommand on a shell script standing in for
+// the server, in a directory where server/ does not exist yet.
+func startCommandForTest(t *testing.T, script string) (string, error) {
+	t.Helper()
+	serverDirpath := filepath.Join(t.TempDir(), "agenc", "server")
+	pidFilepath := filepath.Join(serverDirpath, "server.pid")
+	err := startServerCommand(
+		exec.Command("/bin/sh", "-c", script), //nolint:gosec // G204: fixed test scripts
+		filepath.Join(serverDirpath, "server.log"),
+		pidFilepath,
+		filepath.Join(serverDirpath, "server.sock"),
+		startTimeoutForTest,
+	)
+	return pidFilepath, err
+}
+
+func TestStartServerCommand_ExitedServerReportsItsOutput(t *testing.T) {
+	start := time.Now()
+	pidFilepath, err := startCommandForTest(t, "echo config is broken >&2; exit 3")
+	if err == nil {
+		t.Fatal("expected an error when the server process exits")
+	}
+	for _, want := range []string{"config is broken", "exit status 3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err, want)
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= startTimeoutForTest {
+		t.Errorf("took %s: should return when the process exits, not wait out the ready timeout", elapsed)
+	}
+	if pid, _ := ReadPID(pidFilepath); pid == 0 {
+		t.Error("expected the PID file to be written into a directory that did not exist")
+	}
+}
+
+func TestStartServerCommand_ReportsOnlyThisStartsOutput(t *testing.T) {
+	serverDirpath := t.TempDir()
+	logFilepath := filepath.Join(serverDirpath, "server.log")
+	if err := os.WriteFile(logFilepath, []byte("an older failure\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := startServerCommand(exec.Command("/bin/sh", "-c", "echo new failure; exit 1"), logFilepath,
+		filepath.Join(serverDirpath, "server.pid"), filepath.Join(serverDirpath, "server.sock"), startTimeoutForTest)
+	if err == nil || !strings.Contains(err.Error(), "new failure") || strings.Contains(err.Error(), "an older failure") {
+		t.Errorf("want only this start's output in the error, got: %v", err)
+	}
+}
+
+func TestStartServerCommand_UnreadyServerNamesTheLog(t *testing.T) {
+	// Exit 0 is what a server says when another one holds the lock, so it is
+	// not a failure on its own: the wait goes on until the timeout.
+	_, err := startCommandForTest(t, "exit 0")
+	if err == nil || !strings.Contains(err.Error(), "server.log") {
+		t.Errorf("want a timeout naming the log file, got: %v", err)
+	}
 }

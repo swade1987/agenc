@@ -28,7 +28,7 @@ func init() {
 	serverCmd.AddCommand(serverRunCmd)
 }
 
-// runServerRun is the actual server process. It is invoked by ForkServer as a
+// runServerRun is the actual server process. It is invoked by StartServer as a
 // detached child — not intended for direct user invocation.
 func runServerRun(cmd *cobra.Command, args []string) error {
 	agencDirpath, err := ensureConfigured()

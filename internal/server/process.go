@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -20,9 +22,11 @@ import (
 var ErrServerLocked = errors.New("another server is already running")
 
 const (
-	stopPollTimeout  = 3 * time.Second
-	stopPollTick     = 100 * time.Millisecond
-	readyPollTimeout = 5 * time.Second
+	stopPollTimeout = 3 * time.Second
+	stopPollTick    = 100 * time.Millisecond
+	// A slow start (a loaded machine, just after boot) is not a failed one, and a
+	// server that dies is noticed at once, so this can be generous.
+	readyPollTimeout = 30 * time.Second
 	readyPollTick    = 100 * time.Millisecond
 )
 
@@ -52,21 +56,35 @@ func tryAcquireServerLock(lockFilepath string) (*os.File, error) {
 	return f, nil
 }
 
-// ForkServer re-executes the current binary as a background server process.
-// The child's stdout/stderr are redirected to logFilepath, and its PID is
-// written to pidFilepath.
-func ForkServer(logFilepath string, pidFilepath string) error {
+// StartServer re-executes the current binary as a background server process and
+// waits until it answers on socketFilepath. The child's stdout/stderr are
+// redirected to logFilepath, and its PID is written to pidFilepath. The error
+// says why the server did not start.
+func StartServer(logFilepath string, pidFilepath string, socketFilepath string) error {
 	executableFilepath, err := os.Executable()
 	if err != nil {
 		return stacktrace.Propagate(err, "failed to determine executable path")
 	}
+	return startServerCommand(exec.Command(executableFilepath, "server", "run"), logFilepath, pidFilepath, socketFilepath, readyPollTimeout)
+}
 
-	logFile, err := os.OpenFile(logFilepath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, socketFilepath string, readyTimeout time.Duration) error {
+	// In a new agenc directory nothing has created server/ yet.
+	if err := os.MkdirAll(filepath.Dir(logFilepath), 0755); err != nil {
+		return stacktrace.Propagate(err, "failed to create server directory")
+	}
+
+	logFile, err := os.OpenFile(logFilepath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0644)
 	if err != nil {
 		return stacktrace.Propagate(err, "failed to open server log file")
 	}
+	defer logFile.Close()
 
-	cmd := exec.Command(executableFilepath, "server", "run")
+	logInfo, err := logFile.Stat()
+	if err != nil {
+		return stacktrace.Propagate(err, "failed to stat server log file")
+	}
+
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{
@@ -74,23 +92,35 @@ func ForkServer(logFilepath string, pidFilepath string) error {
 	}
 
 	if err := cmd.Start(); err != nil {
-		logFile.Close()
 		return stacktrace.Propagate(err, "failed to start server process")
 	}
 
-	pid := cmd.Process.Pid
-	logFile.Close()
-
-	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(pid)), 0644); err != nil {
+	if err := os.WriteFile(pidFilepath, []byte(strconv.Itoa(cmd.Process.Pid)), 0644); err != nil {
 		return stacktrace.Propagate(err, "failed to write PID file")
 	}
 
-	// Detach — we don't wait for the child
-	if err := cmd.Process.Release(); err != nil {
-		return stacktrace.Propagate(err, "failed to release server process")
+	// The server outlives this process; the wait only notices one that dies
+	// while it is still starting.
+	exitCh := make(chan error, 1)
+	go func() { exitCh <- cmd.Wait() }()
+
+	deadline := time.Now().Add(readyTimeout)
+	for time.Now().Before(deadline) {
+		if IsReady(socketFilepath) {
+			return nil
+		}
+		select {
+		case exitErr := <-exitCh:
+			// Exit 0 means another server holds the lock, so keep waiting for that one.
+			if exitErr != nil {
+				output, _ := io.ReadAll(io.NewSectionReader(logFile, logInfo.Size(), math.MaxInt64-logInfo.Size()))
+				return stacktrace.Propagate(exitErr, "server process exited while starting (log: '%s'):\n%s", logFilepath, strings.TrimSpace(string(output)))
+			}
+		case <-time.After(readyPollTick):
+		}
 	}
 
-	return nil
+	return stacktrace.NewError("server did not become ready within %s; see its log at '%s'", readyTimeout, logFilepath)
 }
 
 // ReadPID reads the server PID from the PID file. Returns 0 if the file
@@ -158,7 +188,7 @@ func StopServer(pidFilepath string, lockFilepath string) error {
 	_ = os.Remove(pidFilepath)
 
 	// Sweep for servers of THIS directory that the PID file does not name
-	// (e.g. ForkServer overwrote it with a child that then lost the lock).
+	// (e.g. StartServer overwrote it with a child that then lost the lock).
 	// Scoping by the directory's lock file is critical: every server holds
 	// its own directory's lock for its whole life, so the sweep can never
 	// reach another directory's server, even one run from the same binary
@@ -237,29 +267,23 @@ func isServerRunProcess(pid int) bool {
 	return strings.Contains(string(output), " server run")
 }
 
-// WaitForReady polls the server's /health endpoint on the given unix socket
-// until it responds successfully or the timeout expires.
-func WaitForReady(socketFilepath string) error {
+// IsReady reports whether a server answers its /health endpoint on the given
+// unix socket.
+func IsReady(socketFilepath string) bool {
 	client := &http.Client{
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return net.DialTimeout("unix", socketFilepath, 1*time.Second)
 			},
+			DisableKeepAlives: true,
 		},
 		Timeout: 2 * time.Second,
 	}
 
-	deadline := time.Now().Add(readyPollTimeout)
-	for time.Now().Before(deadline) {
-		resp, err := client.Get("http://agenc/health")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return nil
-			}
-		}
-		time.Sleep(readyPollTick)
+	resp, err := client.Get("http://agenc/health")
+	if err != nil {
+		return false
 	}
-
-	return stacktrace.NewError("server did not become ready within %s", readyPollTimeout)
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }

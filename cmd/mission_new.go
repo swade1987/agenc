@@ -179,7 +179,9 @@ func runMissionNew(cmd *cobra.Command, args []string) error {
 	if _, err := ensureConfigured(); err != nil {
 		return err
 	}
-	ensureServerRunning()
+	if err := ensureServerRunning(); err != nil {
+		return err
+	}
 
 	// Split the positional args at the "--" separator before anything tries to
 	// read them as a repo reference. Cobra hands everything after the separator
