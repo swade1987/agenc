@@ -2514,6 +2514,32 @@ run_test_output_contains \
     "Symlinked config" \
     "${agenc_test}" prime
 
+# The command list gives names only, so the briefing fits in what Claude Code
+# loads from a hook. It must say where the usage and descriptions went.
+run_test_output_contains \
+    "agenc prime names the command that gives the usage" \
+    "agenc <command> --help" \
+    "${agenc_test}" prime
+
+run_test_output_contains \
+    "agenc prime lists nested commands by name" \
+    "agenc config.*: cron add, cron ls" \
+    "${agenc_test}" prime
+
+# Claude Code loads at most 10,000 characters from a hook and replaces anything
+# longer with a 2,000-character preview. Bytes are never fewer than characters,
+# so this check does not depend on the locale.
+total=$((total + 1))
+printf "  %-50s " "agenc prime fits in what Claude Code loads..."
+prime_bytes=$("${agenc_test}" prime | wc -c | tr -d ' ')
+if (( prime_bytes > 0 && prime_bytes <= 10000 )); then
+    echo "PASS"
+    passed=$((passed + 1))
+else
+    echo "FAIL (agenc prime printed ${prime_bytes} bytes; the limit is 10000)"
+    failed=$((failed + 1))
+fi
+
 # Regression guard against reintroducing the old Layer 1 CLAUDE.md prepend
 # title. If this string ever shows up in 'agenc prime' output, someone re-added
 # the old agent_instructions.md content under a new name.

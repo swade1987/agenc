@@ -26,13 +26,7 @@ const (
 type commandGroup struct {
 	Name        string
 	Description string
-	Commands    []commandEntry
-}
-
-// commandEntry represents a single command in the prime reference.
-type commandEntry struct {
-	Usage       string
-	Description string
+	Commands    []string // names relative to the group, e.g. "cron add" under "config"
 }
 
 func main() {
@@ -78,21 +72,19 @@ var topLevelOrder = []string{
 	"server",
 }
 
-// collectLeafCommands recursively walks a command tree and collects all leaf
-// commands (those with a Run/RunE handler or no subcommands). Intermediate
-// group commands that only exist to hold subcommands are skipped.
-func collectLeafCommands(cmd *cobra.Command, prefix string, entries *[]commandEntry) {
+// collectLeafCommands recursively walks a command tree and collects the names of
+// all leaf commands (those with no visible subcommands), each prefixed with the
+// names of its parents below the group. Intermediate group commands that only
+// exist to hold subcommands are skipped.
+func collectLeafCommands(cmd *cobra.Command, prefix string, names *[]string) {
 	for _, sub := range cmd.Commands() {
 		if sub.Hidden || !sub.IsAvailableCommand() {
 			continue
 		}
 
-		fullUsage := fmt.Sprintf("%s %s", prefix, sub.Use)
-		children := sub.Commands()
-
 		// If this command has visible children, recurse into them
 		hasVisibleChildren := false
-		for _, child := range children {
+		for _, child := range sub.Commands() {
 			if !child.Hidden && child.IsAvailableCommand() {
 				hasVisibleChildren = true
 				break
@@ -100,12 +92,9 @@ func collectLeafCommands(cmd *cobra.Command, prefix string, entries *[]commandEn
 		}
 
 		if hasVisibleChildren {
-			collectLeafCommands(sub, fmt.Sprintf("%s %s", prefix, sub.Name()), entries)
+			collectLeafCommands(sub, prefix+sub.Name()+" ", names)
 		} else {
-			*entries = append(*entries, commandEntry{
-				Usage:       fullUsage,
-				Description: sub.Short,
-			})
+			*names = append(*names, prefix+sub.Name())
 		}
 	}
 }
@@ -129,7 +118,7 @@ func buildCommandGroups(rootCmd *cobra.Command) []commandGroup {
 				Name:        name,
 				Description: child.Short,
 			}
-			collectLeafCommands(child, fmt.Sprintf("agenc %s", name), &group.Commands)
+			collectLeafCommands(child, "", &group.Commands)
 			groupMap[name] = group
 		}
 	}
@@ -146,7 +135,7 @@ func buildCommandGroups(rootCmd *cobra.Command) []commandGroup {
 	}
 
 	// Collect ungrouped top-level commands (no subcommands) into "Other Commands"
-	var otherCommands []commandEntry
+	var otherCommands []string
 	for _, child := range rootCmd.Commands() {
 		if child.Hidden || !child.IsAvailableCommand() {
 			continue
@@ -161,10 +150,7 @@ func buildCommandGroups(rootCmd *cobra.Command) []commandGroup {
 			seen[name] = true
 			continue
 		}
-		otherCommands = append(otherCommands, commandEntry{
-			Usage:       fmt.Sprintf("agenc %s", child.Use),
-			Description: child.Short,
-		})
+		otherCommands = append(otherCommands, name)
 	}
 
 	if len(otherCommands) > 0 {
@@ -178,31 +164,13 @@ func buildCommandGroups(rootCmd *cobra.Command) []commandGroup {
 	return groups
 }
 
-// padRight pads a string with spaces to the given width.
-func padRight(s string, width int) string {
-	if len(s) >= width {
-		return s
-	}
-	return s + strings.Repeat(" ", width-len(s))
-}
-
 // renderCommandGroups renders the auto-generated middle section of prime_content.md
 // from the Cobra command tree. The hand-written preamble and postamble live in
 // prime_preamble.md and prime_postamble.md respectively and are concatenated
 // around this rendered middle by main().
 func renderCommandGroups(groups []commandGroup) (string, error) {
 	funcMap := template.FuncMap{
-		"padRight":  padRight,
-		"sectionH2": func(s string) string { return s + "\n" + strings.Repeat("-", len(s)) },
-		"maxUsageLen": func(cmds []commandEntry) int {
-			maxLen := 0
-			for _, c := range cmds {
-				if len(c.Usage) > maxLen {
-					maxLen = len(c.Usage)
-				}
-			}
-			return maxLen
-		},
+		"join": func(names []string) string { return strings.Join(names, ", ") },
 	}
 
 	tmpl, err := template.New("commandGroups").Funcs(funcMap).Parse(commandGroupsTemplate)
@@ -218,19 +186,18 @@ func renderCommandGroups(groups []commandGroup) (string, error) {
 	return sb.String(), nil
 }
 
-// commandGroupsTemplate renders the per-group sections of the CLI command
-// reference. Non-"other" groups render first in topLevelOrder; the catch-all
-// "other" group renders last.
-var commandGroupsTemplate = `{{ range . }}{{ if ne .Name "other" }}
-{{ sectionH2 .Description }}
+// commandGroupsTemplate renders the CLI command list: one line per group, names
+// only. Usage and descriptions are left to --help because Claude Code replaces
+// SessionStart hook output over its size limit with a short preview, which would
+// hide the rest of the briefing (see TestPrimeContentFitsHookOutputLimit).
+// Non-"other" groups render first in topLevelOrder; the catch-all "other" group
+// renders last.
+var commandGroupsTemplate = `
+CLI Commands
+------------
 
-` + "```" + `
-{{ $maxLen := maxUsageLen .Commands }}{{ range .Commands }}{{ padRight .Usage $maxLen }}  # {{ .Description }}
-{{ end }}` + "```" + `
-{{ end }}{{ end }}{{ range . }}{{ if eq .Name "other" }}
-{{ sectionH2 .Description }}
+This list gives names only. Run ` + "`agenc <command> --help`" + ` (for example ` + "`agenc mission --help`" + ` or ` + "`agenc mission new --help`" + `) for descriptions, arguments and flags, and ` + "`agenc --help`" + ` for the top-level commands. Some commands are interactive, so check the help before running one you have not used.
 
-` + "```" + `
-{{ $maxLen := maxUsageLen .Commands }}{{ range .Commands }}{{ padRight .Usage $maxLen }}  # {{ .Description }}
-{{ end }}` + "```" + `
+{{ range . }}{{ if ne .Name "other" }}- ` + "`agenc {{ .Name }}`" + ` ({{ .Description }}): {{ join .Commands }}
+{{ end }}{{ end }}{{ range . }}{{ if eq .Name "other" }}- ` + "`agenc`" + ` ({{ .Description }}): {{ join .Commands }}
 {{ end }}{{ end }}`

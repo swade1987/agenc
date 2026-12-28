@@ -10,7 +10,7 @@ Operating Rules
 
 **Never edit `config.yml` directly.** Use the `agenc config` subcommands (`agenc config set`, `agenc config paletteCommand`, etc.) to modify AgenC's configuration. Direct edits to the config file may be overwritten or cause validation errors.
 
-**The AgenC CLI quick reference is injected at session start** via a hook. Refer to it for command syntax, flags, and arguments whenever you are unsure. Use `--help` on any subcommand to see its full usage.
+**The AgenC CLI quick reference is injected at session start** via a hook. It lists every command by name only. Whenever you are unsure of a command's syntax, flags, or arguments, run it with `--help` to see its full usage.
 
 **Your mission UUID** is available in the `${{MISSION_UUID_ENV_VAR}}` environment variable.
 
