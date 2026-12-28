@@ -79,7 +79,7 @@ COVERAGE_EXCLUDE_PATTERNS := \
 	/cmd/genprime$$ \
 	/internal/version$$
 
-.PHONY: bin build check clean tools compile docs docs-serve docs-site e2e e2e-palette fmt genprime rex-smoke setup test test-env test-env-clean vulncheck
+.PHONY: bin build check clean tools compile docs docs-serve docs-site e2e e2e-palette fmt genprime rex-smoke scenario scenario-unsandboxed setup test test-env test-env-clean vulncheck
 
 setup:
 	@if git rev-parse --git-dir >/dev/null 2>&1; then \
@@ -260,6 +260,18 @@ e2e:
 
 e2e-unsandboxed: bin test-env
 	@scripts/e2e-test.sh; rc=$$?; scripts/e2e-palette-test.sh || rc=1; $(MAKE) test-env-clean; exit $$rc
+
+# Runs one script of your own in the same sanitised environment as `make e2e`, with a fresh test
+# environment that is torn down afterwards: make scenario SCRIPT=path/to/check.sh
+# The script starts in the repository root and calls ./_build/agenc-test. The login token that
+# test-env copies from the real installation is removed first, as a check does not need it.
+scenario:
+	@[ -f "$(SCRIPT)" ] || { echo "usage: make scenario SCRIPT=path/to/check.sh" >&2; exit 2; }
+	@E2E_LOCK_DIRPATH="$(dir $(TEST_ENV_PHYS_DIR))e2e.lock" scripts/e2e-env.sh $(MAKE) --no-print-directory scenario-unsandboxed SCRIPT="$(SCRIPT)"
+
+scenario-unsandboxed: bin test-env
+	@rm -f "$(TEST_ENV_DIR)/cache/oauth-token"
+	@bash "$(SCRIPT)"; rc=$$?; $(MAKE) test-env-clean; exit $$rc
 
 # Drives the tmux palette on a private tmux server; needs tmux >= 3.3, fzf and sqlite3.
 # Self-contained: it builds and tears down its own AgenC environment.
