@@ -14,7 +14,7 @@ Write the commands that exercise the change into a script outside the repository
 make scenario SCRIPT=<path to your script>
 ```
 
-That builds the binary, creates `_test-env/`, runs your script with `bash` from the repository root, and tears everything down. It exits non-zero when your script does, so without a failing check in the script the exit code says nothing: read the output. In the script:
+That builds the binary, creates a new `_test-env/` (replacing any that is there), runs your script with `bash` from the repository root, and tears everything down. It exits non-zero when your script does, so without a failing check in the script the exit code says nothing: read the output. In the script:
 
 ```sh
 ./_build/agenc-test server start        # first: the on-demand start CLAUDE.md describes fails in a new test environment

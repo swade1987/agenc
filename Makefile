@@ -269,9 +269,15 @@ scenario:
 	@[ -f "$(SCRIPT)" ] || { echo "usage: make scenario SCRIPT=path/to/check.sh" >&2; exit 2; }
 	@E2E_LOCK_DIRPATH="$(dir $(TEST_ENV_PHYS_DIR))e2e.lock" scripts/e2e-env.sh $(MAKE) --no-print-directory scenario-unsandboxed SCRIPT="$(SCRIPT)"
 
-scenario-unsandboxed: bin test-env
+# Tears down first as well as last: a server left by an interrupted run would answer with the old
+# code. The trap stops the script when make is stopped, so it cannot act on the next run's environment.
+scenario-unsandboxed: bin
+	@$(MAKE) test-env-clean
+	@$(MAKE) test-env
 	@rm -f "$(TEST_ENV_DIR)/cache/oauth-token"
-	@bash "$(SCRIPT)"; rc=$$?; $(MAKE) test-env-clean; exit $$rc
+	@bash "$(SCRIPT)" & pid=$$!; \
+	trap 'kill $$pid $$(pgrep -P $$pid) 2>/dev/null; $(MAKE) test-env-clean; exit 143' INT TERM; \
+	wait $$pid; rc=$$?; $(MAKE) test-env-clean; exit $$rc
 
 # Drives the tmux palette on a private tmux server; needs tmux >= 3.3, fzf and sqlite3.
 # Self-contained: it builds and tears down its own AgenC environment.
