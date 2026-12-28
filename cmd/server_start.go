@@ -67,6 +67,11 @@ func ensureServerRunning() error {
 	}
 	logFilepath := config.GetServerLogFilepath(agencDirpath)
 	if err := server.StartServer(logFilepath, pidFilepath, socketFilepath); err != nil {
+		// A server that is listening but slow to answer (a loaded machine, just
+		// after boot) has not failed: the caller's request waits for it.
+		if server.IsListening(socketFilepath) {
+			return nil
+		}
 		return stacktrace.Propagate(err, "failed to start the AgenC server")
 	}
 	return nil

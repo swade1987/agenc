@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,11 +23,9 @@ import (
 var ErrServerLocked = errors.New("another server is already running")
 
 const (
-	stopPollTimeout = 3 * time.Second
-	stopPollTick    = 100 * time.Millisecond
-	// A slow start (a loaded machine, just after boot) is not a failed one, and a
-	// server that dies is noticed at once, so this can be generous.
-	readyPollTimeout = 30 * time.Second
+	stopPollTimeout  = 3 * time.Second
+	stopPollTick     = 100 * time.Millisecond
+	readyPollTimeout = 5 * time.Second
 	readyPollTick    = 100 * time.Millisecond
 )
 
@@ -56,6 +55,9 @@ func tryAcquireServerLock(lockFilepath string) (*os.File, error) {
 	return f, nil
 }
 
+// stackFrameLine matches the lines stacktrace adds to an error it prints.
+var stackFrameLine = regexp.MustCompile(`(?m)^ --- at .*\n?`)
+
 // StartServer re-executes the current binary as a background server process and
 // waits until it answers on socketFilepath. The child's stdout/stderr are
 // redirected to logFilepath, and its PID is written to pidFilepath. The error
@@ -65,10 +67,10 @@ func StartServer(logFilepath string, pidFilepath string, socketFilepath string) 
 	if err != nil {
 		return stacktrace.Propagate(err, "failed to determine executable path")
 	}
-	return startServerCommand(exec.Command(executableFilepath, "server", "run"), logFilepath, pidFilepath, socketFilepath, readyPollTimeout)
+	return startServerCommand(exec.Command(executableFilepath, "server", "run"), logFilepath, pidFilepath, socketFilepath)
 }
 
-func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, socketFilepath string, readyTimeout time.Duration) error {
+func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, socketFilepath string) error {
 	// In a new agenc directory nothing has created server/ yet.
 	if err := os.MkdirAll(filepath.Dir(logFilepath), 0755); err != nil {
 		return stacktrace.Propagate(err, "failed to create server directory")
@@ -104,7 +106,7 @@ func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, s
 	exitCh := make(chan error, 1)
 	go func() { exitCh <- cmd.Wait() }()
 
-	deadline := time.Now().Add(readyTimeout)
+	deadline := time.Now().Add(readyPollTimeout)
 	for time.Now().Before(deadline) {
 		if IsReady(socketFilepath) {
 			return nil
@@ -114,13 +116,14 @@ func startServerCommand(cmd *exec.Cmd, logFilepath string, pidFilepath string, s
 			// Exit 0 means another server holds the lock, so keep waiting for that one.
 			if exitErr != nil {
 				output, _ := io.ReadAll(io.NewSectionReader(logFile, logInfo.Size(), math.MaxInt64-logInfo.Size()))
-				return stacktrace.Propagate(exitErr, "server process exited while starting (log: '%s'):\n%s", logFilepath, strings.TrimSpace(string(output)))
+				// One error, not a wrapped one: Rex shows only the root cause.
+				return stacktrace.NewError("server process exited while starting (%v; log: '%s'):\n%s", exitErr, logFilepath, strings.TrimSpace(stackFrameLine.ReplaceAllString(string(output), "")))
 			}
 		case <-time.After(readyPollTick):
 		}
 	}
 
-	return stacktrace.NewError("server did not become ready within %s; see its log at '%s'", readyTimeout, logFilepath)
+	return stacktrace.NewError("server did not become ready within %s; see its log at '%s'", readyPollTimeout, logFilepath)
 }
 
 // ReadPID reads the server PID from the PID file. Returns 0 if the file
@@ -265,6 +268,17 @@ func isServerRunProcess(pid int) bool {
 		return false
 	}
 	return strings.Contains(string(output), " server run")
+}
+
+// IsListening reports whether a server accepts connections on the given unix
+// socket, which it does before it is ready to answer them.
+func IsListening(socketFilepath string) bool {
+	conn, err := net.DialTimeout("unix", socketFilepath, 1*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // IsReady reports whether a server answers its /health endpoint on the given
