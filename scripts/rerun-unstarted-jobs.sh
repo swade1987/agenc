@@ -30,10 +30,14 @@ say() {
 }
 
 # Reads from the API. One failed read must not end a wait that can last hours.
+# gh prints the body of an error response too, so only a good try's is passed on.
 read_api() {
-    local try
+    local try body
     for try in 1 2 3 4 5; do
-        if gh api "repos/${repo}/$1"; then return 0; fi
+        if body="$(gh api "repos/${repo}/$1")"; then
+            printf '%s\n' "${body}"
+            return 0
+        fi
         echo "Reading $1 failed (try ${try} of 5)" >&2
         sleep "${poll_seconds}"
     done
@@ -53,14 +57,15 @@ unstarted_jobs() {
 
 # Whether a newer push to the same pull request has its own run of this workflow.
 # Both share a concurrency group, so re-running this one would cancel that one.
-# On main every commit has its own group, so nothing there is superseded.
+# A newer run that was itself cancelled has no result to protect. On main every
+# commit has its own group, so nothing there is superseded.
 is_superseded() {
     local newer branch
     if [ "$(jq -r '.event' <<< "$1")" != "pull_request" ]; then return 1; fi
     branch="$(jq -r '.head_branch | @uri' <<< "$1")"
     newer="$(read_api "actions/workflows/$(jq -r '.workflow_id' <<< "$1")/runs?event=pull_request&per_page=20&branch=${branch}")" || exit 1
     jq -e --argjson run "$1" 'any(.workflow_runs[];
-        .run_number > $run.run_number and .head_repository.id == $run.head_repository.id)' <<< "${newer}" >/dev/null
+        .run_number > $run.run_number and .conclusion != "cancelled" and .head_repository.id == $run.head_repository.id)' <<< "${newer}" >/dev/null
 }
 
 previous_attempt=0

@@ -28,6 +28,9 @@ cat > "${fixture_dirpath}/bin/gh" <<'GH'
 # Stand-in for `gh api`. An unknown request fails, so the script cannot pass by
 # asking for something GitHub was never seen to answer.
 set -eu
+# A script that waits for something no recording holds must fail, not hang.
+echo x >> "${FAKE_GH_DIR}/requests"
+[ "$(wc -l < "${FAKE_GH_DIR}/requests")" -le 100 ] || { echo "over 100 requests" >&2; exit 1; }
 attempt="$(cat "${FAKE_GH_DIR}/attempt")"
 now=".attempts[$((attempt - 1))]"
 if [ "$2" = "--method" ]; then
@@ -39,6 +42,11 @@ if [ "$2" = "--method" ]; then
     echo $((attempt + 1)) > "${FAKE_GH_DIR}/attempt"
     exit 0
 fi
+if [ -e "${FAKE_GH_DIR}/break-read" ]; then
+    rm "${FAKE_GH_DIR}/break-read"
+    echo "<html>502 Bad Gateway</html>"
+    exit 1
+fi
 path="${2#repos/owner/repo/}"
 case "${path}" in
     actions/runs/*/jobs\?*) jq -e "${now}.jobs" "${RECORDING}" ;;
@@ -46,9 +54,9 @@ case "${path}" in
     check-runs/*/annotations)
         id="${path#check-runs/}"
         jq -e --arg id "${id%/annotations}" "${now}.annotations[\$id]" "${RECORDING}" ;;
-    # Only the runs that existed when this attempt ended.
+    # Only the runs that existed at AS_OF, by default when this attempt ended.
     actions/workflows/*/runs\?*)
-        jq -e "${now}.run.updated_at as \$t | .branch_runs | .workflow_runs |= map(select(.created_at <= \$t))" "${RECORDING}" ;;
+        jq -e --arg as_of "${AS_OF:-}" "(if \$as_of == \"\" then ${now}.run.updated_at else \$as_of end) as \$t | .branch_runs | .workflow_runs |= map(select(.created_at <= \$t))" "${RECORDING}" ;;
     *) echo "unexpected request: $*" >&2; exit 1 ;;
 esac
 GH
@@ -60,7 +68,8 @@ replay() {
     shift 2
     echo "${first}" > "${fixture_dirpath}/attempt"
     : > "${fixture_dirpath}/reruns"
-    out="$(env -u GITHUB_STEP_SUMMARY -u MAX_ATTEMPTS PATH="${fixture_dirpath}/bin:${PATH}" \
+    : > "${fixture_dirpath}/requests"
+    out="$(env -u GITHUB_STEP_SUMMARY -u MAX_ATTEMPTS -u AS_OF PATH="${fixture_dirpath}/bin:${PATH}" \
         GITHUB_REPOSITORY=owner/repo POLL_SECONDS=0 FAKE_GH_DIR="${fixture_dirpath}" RECORDING="${recording}" "$@" \
         "${script_dirpath}/rerun-unstarted-jobs.sh" "$(jq -r '.attempts[0].run.id' "${recording}")" 2>&1)"
     rc=$?
@@ -101,7 +110,8 @@ expect "(e) a job that ran and failed beside one that passed is left alone" "" "
 replay "${data_dirpath}/replaced-by-newer-push.json" 1
 expect "(f) a job cancelled for a newer push is left alone" "" "ended as cancelled"
 
-replay "${data_dirpath}/lost-and-replaced.json" 4
+# The next push came half an hour later, while a re-run could still be waiting.
+replay "${data_dirpath}/lost-before-newer-push.json" 1 AS_OF=2026-12-28T05:30:00Z
 expect "(g) a lost job is left alone when a newer push has its own run" "" "a newer push has replaced that run"
 
 # No recorded run lost one job and really failed another, so this joins two: the
@@ -123,6 +133,18 @@ touch "${fixture_dirpath}/refuse"
 replay "${data_dirpath}/lost-twice-then-ran.json" 1
 expect "(i) a refused request is made again" \
     "$(times 3 runs/51433650557/rerun-failed-jobs)" "ended as success"
+
+# Two runs for the same push cancelled each other, and the newer ended cancelled.
+# GitHub recorded no attempt after the lost one, so a success stands in for it.
+jq --slurpfile ran "${data_dirpath}/lost-twice-then-ran.json" \
+    '.attempts += [$ran[0].attempts[2] | .run.run_attempt = 5]' "${data_dirpath}/lost-beside-cancelled-run.json" > "${fixture_dirpath}/beside-cancelled.json"
+replay "${fixture_dirpath}/beside-cancelled.json" 4
+expect "(j) a newer run that was cancelled does not stop the re-run" "runs/51404378736/rerun-failed-jobs" "ended as success"
+
+touch "${fixture_dirpath}/break-read"
+replay "${data_dirpath}/lost-twice-then-ran.json" 1
+expect "(k) a failed read is tried again, without the error page it printed" \
+    "$(times 2 runs/51433650557/rerun-failed-jobs)" "ended as success"
 
 if [ "${failures}" -ne 0 ]; then
     echo "${failures} check(s) failed"

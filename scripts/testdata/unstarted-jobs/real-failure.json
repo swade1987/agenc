@@ -111,6 +111,7 @@
   "branch_runs": {
     "workflow_runs": [
       {
+        "conclusion": "success",
         "created_at": "2026-12-28T05:23:02Z",
         "head_repository": {
           "id": 1335519273
@@ -119,6 +120,7 @@
         "run_number": 366
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-28T04:16:06Z",
         "head_repository": {
           "id": 1335519273
@@ -127,6 +129,7 @@
         "run_number": 363
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-28T02:51:55Z",
         "head_repository": {
           "id": 1335519273
@@ -135,6 +138,7 @@
         "run_number": 360
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-28T01:40:47Z",
         "head_repository": {
           "id": 1335519273
@@ -143,6 +147,7 @@
         "run_number": 357
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-26T22:02:10Z",
         "head_repository": {
           "id": 1335519273
@@ -151,6 +156,7 @@
         "run_number": 353
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-26T20:58:20Z",
         "head_repository": {
           "id": 1335519273
@@ -159,6 +165,7 @@
         "run_number": 350
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-26T19:39:32Z",
         "head_repository": {
           "id": 1335519273
@@ -167,6 +174,7 @@
         "run_number": 347
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-26T17:42:24Z",
         "head_repository": {
           "id": 1335519273
@@ -175,6 +183,7 @@
         "run_number": 343
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-24T11:37:46Z",
         "head_repository": {
           "id": 1335519273
@@ -183,6 +192,7 @@
         "run_number": 336
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T22:59:12Z",
         "head_repository": {
           "id": 1335519273
@@ -191,6 +201,7 @@
         "run_number": 333
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T18:16:27Z",
         "head_repository": {
           "id": 1335519273
@@ -199,6 +210,7 @@
         "run_number": 328
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T11:21:00Z",
         "head_repository": {
           "id": 1335519273
@@ -207,6 +219,7 @@
         "run_number": 323
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-23T07:34:44Z",
         "head_repository": {
           "id": 1335519273
@@ -215,6 +228,7 @@
         "run_number": 319
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T05:24:02Z",
         "head_repository": {
           "id": 1335519273
@@ -223,6 +237,7 @@
         "run_number": 315
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T02:28:27Z",
         "head_repository": {
           "id": 1335519273
@@ -231,6 +246,7 @@
         "run_number": 311
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T02:11:26Z",
         "head_repository": {
           "id": 1335519273
@@ -239,6 +255,7 @@
         "run_number": 309
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-22T22:17:13Z",
         "head_repository": {
           "id": 1335519273
@@ -247,6 +264,7 @@
         "run_number": 301
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-22T21:48:50Z",
         "head_repository": {
           "id": 1335519273
@@ -255,6 +273,7 @@
         "run_number": 299
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-22T10:10:38Z",
         "head_repository": {
           "id": 1335519273
@@ -263,6 +282,7 @@
         "run_number": 293
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-22T09:01:19Z",
         "head_repository": {
           "id": 1335519273

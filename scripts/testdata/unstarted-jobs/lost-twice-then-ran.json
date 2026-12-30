@@ -163,6 +163,7 @@
   "branch_runs": {
     "workflow_runs": [
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T20:42:48Z",
         "head_repository": {
           "id": 1335519273

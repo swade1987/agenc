@@ -160,6 +160,7 @@
   "branch_runs": {
     "workflow_runs": [
       {
+        "conclusion": "cancelled",
         "created_at": "2026-12-23T18:15:58Z",
         "head_repository": {
           "id": 1335519273
@@ -168,6 +169,7 @@
         "run_number": 254
       },
       {
+        "conclusion": "failure",
         "created_at": "2026-12-23T18:15:58Z",
         "head_repository": {
           "id": 1335519273
@@ -176,6 +178,7 @@
         "run_number": 253
       },
       {
+        "conclusion": "success",
         "created_at": "2026-12-23T11:23:49Z",
         "head_repository": {
           "id": 1335519273

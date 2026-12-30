@@ -1,0 +1,238 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "release-please--branches--main",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52222866051,
+        "run_attempt": 1,
+        "run_number": 290,
+        "status": "completed",
+        "updated_at": "2026-12-28T04:31:08Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-28T04:31:07Z",
+            "conclusion": "cancelled",
+            "id": 161492638053,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-28T04:16:06Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-28T04:25:29Z",
+            "conclusion": "success",
+            "id": 161492638425,
+            "name": "make e2e",
+            "runner_id": 1000014228,
+            "started_at": "2026-12-28T04:17:19Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "161492638053": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-28T05:23:02Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52231099866,
+        "run_number": 293
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-28T04:16:06Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52222866051,
+        "run_number": 290
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-28T02:51:55Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52212588936,
+        "run_number": 287
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-28T01:40:47Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52203927903,
+        "run_number": 284
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-26T22:02:10Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52015130763,
+        "run_number": 280
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-26T20:58:20Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52007706053,
+        "run_number": 277
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-26T19:39:32Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51998463820,
+        "run_number": 274
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-26T17:42:24Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51984315045,
+        "run_number": 270
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-24T11:37:46Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51576960942,
+        "run_number": 263
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-23T22:59:12Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51458714072,
+        "run_number": 260
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-23T18:16:27Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404479851,
+        "run_number": 255
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-23T11:21:00Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51319590229,
+        "run_number": 250
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-23T07:34:44Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51277314788,
+        "run_number": 246
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-23T05:24:02Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51255825906,
+        "run_number": 242
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-23T02:28:27Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51228371754,
+        "run_number": 238
+      },
+      {
+        "conclusion": "cancelled",
+        "created_at": "2026-12-23T02:11:26Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51225584931,
+        "run_number": 236
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-22T22:17:13Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51184346622,
+        "run_number": 228
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-22T21:48:51Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51178615943,
+        "run_number": 226
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-22T10:10:38Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51030647692,
+        "run_number": 220
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-22T09:01:19Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51017049732,
+        "run_number": 217
+      }
+    ]
+  }
+}
