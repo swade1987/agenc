@@ -146,6 +146,11 @@ replay "${data_dirpath}/lost-twice-then-ran.json" 1
 expect "(k) a failed read is tried again, without the error page it printed" \
     "$(times 2 runs/51433650557/rerun-failed-jobs)" "ended as success"
 
+# Not recorded: main's run with a lost job, as if a person had cancelled it.
+jq '.attempts[0].run.conclusion = "cancelled"' "${data_dirpath}/main-one-job-lost.json" > "${fixture_dirpath}/stopped.json"
+replay "${fixture_dirpath}/stopped.json" 1
+expect "(l) a run that was cancelled on purpose is not started again" "" "the run was then cancelled"
+
 if [ "${failures}" -ne 0 ]; then
     echo "${failures} check(s) failed"
     exit 1

@@ -88,6 +88,12 @@ while true; do
     names="$(jq -r --arg ids "${unstarted}" '($ids | split("\n")) as $ids
         | [.jobs[] | select((.id | tostring) | IN($ids[])) | .name] | join(", ")' <<< "${jobs}")"
 
+    # GitHub ends a run with a lost job as a failure. Cancelled means someone, or a
+    # newer run, stopped it while its other jobs were going.
+    if [ "$(jq -r '.conclusion' <<< "${run}")" = "cancelled" ]; then
+        say "GitHub never started ${names} in run ${run_id}, but the run was then cancelled, so it is left alone."
+        exit 0
+    fi
     if is_superseded "${run}"; then
         say "GitHub never started ${names} in run ${run_id}, but a newer push has replaced that run, so it is left alone."
         exit 0
