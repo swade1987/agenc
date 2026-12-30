@@ -1,0 +1,175 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/tmux-exact-session-lookups",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51433650557,
+        "run_attempt": 1,
+        "run_number": 258,
+        "status": "completed",
+        "updated_at": "2026-12-23T20:57:51Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T20:57:50Z",
+            "conclusion": "cancelled",
+            "id": 158932773517,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-23T20:42:49Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T20:57:50Z",
+            "conclusion": "cancelled",
+            "id": 158932773755,
+            "name": "make e2e",
+            "runner_id": 0,
+            "started_at": "2026-12-23T20:42:49Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158932773517": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "158932773755": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/tmux-exact-session-lookups",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51433650557,
+        "run_attempt": 2,
+        "run_number": 258,
+        "status": "completed",
+        "updated_at": "2026-12-23T21:13:39Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T21:13:38Z",
+            "conclusion": "cancelled",
+            "id": 158943025531,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-23T20:58:38Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T21:13:38Z",
+            "conclusion": "cancelled",
+            "id": 158943026267,
+            "name": "make e2e",
+            "runner_id": 0,
+            "started_at": "2026-12-23T20:58:38Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158943025531": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ],
+        "158943026267": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "success",
+        "event": "pull_request",
+        "head_branch": "fix/tmux-exact-session-lookups",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51433650557,
+        "run_attempt": 3,
+        "run_number": 258,
+        "status": "completed",
+        "updated_at": "2026-12-23T21:32:15Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T21:26:08Z",
+            "conclusion": "success",
+            "id": 158953105610,
+            "name": "make rex-smoke",
+            "runner_id": 1000013603,
+            "started_at": "2026-12-23T21:24:08Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T21:32:14Z",
+            "conclusion": "success",
+            "id": 158953106166,
+            "name": "make e2e",
+            "runner_id": 1000013604,
+            "started_at": "2026-12-23T21:24:08Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {}
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "created_at": "2026-12-23T20:42:48Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51433650557,
+        "run_number": 258
+      }
+    ]
+  }
+}

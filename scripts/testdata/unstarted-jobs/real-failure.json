@@ -1,0 +1,275 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "release-please--branches--main",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51030647840,
+        "run_attempt": 1,
+        "run_number": 293,
+        "status": "completed",
+        "updated_at": "2026-12-22T10:30:01Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T10:30:00Z",
+            "conclusion": "failure",
+            "id": 157553513453,
+            "name": "make check",
+            "runner_id": 1000012584,
+            "started_at": "2026-12-22T10:25:14Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "157553513453": [
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: GetUserClaudeDirpath"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: GetServerDirpath"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: GetDaemonVersionFilepath"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: GetDaemonLogFilepath"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: ValidatePathNoTraversal"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: BuildAdjutantDenyEntries"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: BuildAdjutantAllowEntries"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: buildAdjutantProjectSettings"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: writeAdjutantAgentConfig"
+          },
+          {
+            "annotation_level": "failure",
+            "message": "unreachable func: allLookLikeMissionIDs"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "success",
+        "event": "pull_request",
+        "head_branch": "release-please--branches--main",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51030647840,
+        "run_attempt": 2,
+        "run_number": 293,
+        "status": "completed",
+        "updated_at": "2026-12-22T20:11:44Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T20:11:43Z",
+            "conclusion": "success",
+            "id": 157990794244,
+            "name": "make check",
+            "runner_id": 1000012636,
+            "started_at": "2026-12-22T20:06:04Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {}
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "created_at": "2026-12-28T05:23:02Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52231099926,
+        "run_number": 366
+      },
+      {
+        "created_at": "2026-12-28T04:16:06Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52222866021,
+        "run_number": 363
+      },
+      {
+        "created_at": "2026-12-28T02:51:55Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52212588881,
+        "run_number": 360
+      },
+      {
+        "created_at": "2026-12-28T01:40:47Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52203927981,
+        "run_number": 357
+      },
+      {
+        "created_at": "2026-12-26T22:02:10Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52015130680,
+        "run_number": 353
+      },
+      {
+        "created_at": "2026-12-26T20:58:20Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 52007706082,
+        "run_number": 350
+      },
+      {
+        "created_at": "2026-12-26T19:39:32Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51998463800,
+        "run_number": 347
+      },
+      {
+        "created_at": "2026-12-26T17:42:24Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51984314920,
+        "run_number": 343
+      },
+      {
+        "created_at": "2026-12-24T11:37:46Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51576960996,
+        "run_number": 336
+      },
+      {
+        "created_at": "2026-12-23T22:59:12Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51458714198,
+        "run_number": 333
+      },
+      {
+        "created_at": "2026-12-23T18:16:27Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404479946,
+        "run_number": 328
+      },
+      {
+        "created_at": "2026-12-23T11:21:00Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51319590430,
+        "run_number": 323
+      },
+      {
+        "created_at": "2026-12-23T07:34:44Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51277314675,
+        "run_number": 319
+      },
+      {
+        "created_at": "2026-12-23T05:24:02Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51255825878,
+        "run_number": 315
+      },
+      {
+        "created_at": "2026-12-23T02:28:27Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51228371691,
+        "run_number": 311
+      },
+      {
+        "created_at": "2026-12-23T02:11:26Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51225585146,
+        "run_number": 309
+      },
+      {
+        "created_at": "2026-12-22T22:17:13Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51184346665,
+        "run_number": 301
+      },
+      {
+        "created_at": "2026-12-22T21:48:50Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51178616243,
+        "run_number": 299
+      },
+      {
+        "created_at": "2026-12-22T10:10:38Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51030647840,
+        "run_number": 293
+      },
+      {
+        "created_at": "2026-12-22T09:01:19Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51017049616,
+        "run_number": 290
+      }
+    ]
+  }
+}
