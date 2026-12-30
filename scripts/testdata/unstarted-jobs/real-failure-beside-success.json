@@ -1,0 +1,103 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/claude-binary-resolution",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50226906383,
+        "run_attempt": 1,
+        "run_number": 143,
+        "status": "completed",
+        "updated_at": "2026-12-18T04:51:55Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-18T04:46:08Z",
+            "conclusion": "failure",
+            "id": 154907489697,
+            "name": "make rex-smoke",
+            "runner_id": 1000010611,
+            "started_at": "2026-12-18T04:44:30Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-18T04:51:54Z",
+            "conclusion": "success",
+            "id": 154907489963,
+            "name": "make e2e",
+            "runner_id": 1000010612,
+            "started_at": "2026-12-18T04:44:31Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "154907489697": [
+          {
+            "annotation_level": "failure",
+            "message": "Process completed with exit code 2."
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-18T05:59:08Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50236339551,
+        "run_number": 151
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-18T05:35:26Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50233393181,
+        "run_number": 150
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-18T05:24:22Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50231983666,
+        "run_number": 147
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-18T05:07:55Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50229824231,
+        "run_number": 145
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-18T04:44:27Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 50226906383,
+        "run_number": 143
+      }
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+name: Re-run unstarted jobs
+
+# GitHub often has no macOS runner free. After about 15 minutes it cancels the
+# waiting job, which fails the run although nothing was tested. This re-runs
+# those jobs until they get a runner, up to a cap. It never re-runs a job that
+# ran and failed; scripts/rerun-unstarted-jobs.sh says how it tells them apart.
+on:
+  workflow_run:
+    workflows: [CI, E2E]
+    types: [completed]
+
+permissions: {}
+
+# One watcher per run. If a re-run's own completion starts another, it waits here
+# and then finds nothing left to do.
+concurrency:
+  group: rerun-unstarted-jobs-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: re-run unstarted jobs
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    # It waits for each attempt to finish, so it can take hours when runners are
+    # scarce. GitHub stops any job at 6 hours.
+    timeout-minutes: 350
+    permissions:
+      actions: write # re-run jobs
+      checks: read # read GitHub's note on why a job was cancelled
+      contents: read
+    steps:
+      # workflow_run checks out main, never the pull request's code, which must
+      # not run with this token.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Re-run jobs GitHub never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: scripts/rerun-unstarted-jobs.sh "${RUN_ID}"

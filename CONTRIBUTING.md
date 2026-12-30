@@ -17,6 +17,7 @@ Develop on macOS. The quality gate runs on macOS in CI, and some of its tests ne
 
 - Go, at the version in `go.mod`
 - `bc`, which the coverage gate in `make check` uses (macOS ships it)
+- `jq`, which a script test in `make check` uses (macOS 15 and later ship it)
 - `tmux` 3.3 or later and `fzf` for the E2E tests (`brew install tmux fzf`), and Claude Code installed
 
 golangci-lint and deadcode need no install: `make check` installs the versions pinned in the `Makefile` into `_build/tools/` and always runs those.
@@ -82,6 +83,8 @@ Pull requests
 - Fill in the pull request template, including how you verified the change.
 
 CI runs `make check`, `make e2e` and `make rex-smoke` on macOS, `make vulncheck` on Linux against the macOS build, the DCO check, the commit and title checks, CodeQL and dependency review. The `main` ruleset requires `make check`, `make e2e`, `make rex-smoke`, `DCO`, `commit-lint`, `pr-lint`, `govulncheck` and `docs build` to pass, allows squash merges only, and requires every commit on `main` to be signed. A maintainer reviews every pull request before it is merged.
+
+GitHub sometimes has no macOS runner free and cancels a job it never started. The `Re-run unstarted jobs` workflow re-runs those jobs by itself, up to 8 attempts in all, so a macOS check that shows as cancelled usually needs only time. It never re-runs a job that ran and failed.
 
 `govulncheck` fails a pull request when agenc's code can reach a function with a known vulnerability, in a dependency or in the Go standard library. It also runs weekly, because advisories appear without any code changing. Run it locally with `make vulncheck`. It is not part of `make check`, because it downloads the vulnerability database and the pre-commit hook should not depend on the network. The usual fix is a newer Go patch release in `go.mod` or a dependency bump.
 

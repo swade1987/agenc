@@ -1,0 +1,191 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "cancelled",
+        "event": "pull_request",
+        "head_branch": "ci/skip-changelog-commit-links",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404379450,
+        "run_attempt": 1,
+        "run_number": 254,
+        "status": "completed",
+        "updated_at": "2026-12-23T18:17:23Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T18:17:15Z",
+            "conclusion": "cancelled",
+            "id": 158831812945,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:16:00Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T18:17:15Z",
+            "conclusion": "cancelled",
+            "id": 158831813626,
+            "name": "make e2e",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:16:00Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158831812945": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ],
+        "158831813626": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "cancelled",
+        "event": "pull_request",
+        "head_branch": "ci/skip-changelog-commit-links",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404379450,
+        "run_attempt": 2,
+        "run_number": 254,
+        "status": "completed",
+        "updated_at": "2026-12-23T18:19:30Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T18:19:29Z",
+            "conclusion": "cancelled",
+            "id": 158833551784,
+            "name": "make e2e",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:18:25Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T18:19:29Z",
+            "conclusion": "cancelled",
+            "id": 158833552351,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:18:25Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158833551784": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ],
+        "158833552351": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "cancelled",
+        "event": "pull_request",
+        "head_branch": "ci/skip-changelog-commit-links",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404379450,
+        "run_attempt": 3,
+        "run_number": 254,
+        "status": "completed",
+        "updated_at": "2026-12-23T18:21:47Z",
+        "workflow_id": 451451184
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-23T18:21:46Z",
+            "conclusion": "cancelled",
+            "id": 158835139969,
+            "name": "make rex-smoke",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:20:39Z",
+            "status": "completed"
+          },
+          {
+            "completed_at": "2026-12-23T18:21:46Z",
+            "conclusion": "cancelled",
+            "id": 158835140612,
+            "name": "make e2e",
+            "runner_id": 0,
+            "started_at": "2026-12-23T18:20:39Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158835139969": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ],
+        "158835140612": [
+          {
+            "annotation_level": "failure",
+            "message": "Canceling since a higher priority waiting request for e2e-refs/pull/156/merge exists"
+          }
+        ]
+      }
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "conclusion": "cancelled",
+        "created_at": "2026-12-23T18:15:58Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404379450,
+        "run_number": 254
+      },
+      {
+        "conclusion": "failure",
+        "created_at": "2026-12-23T18:15:58Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51404378736,
+        "run_number": 253
+      },
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-23T11:23:49Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51320124263,
+        "run_number": 251
+      }
+    ]
+  }
+}

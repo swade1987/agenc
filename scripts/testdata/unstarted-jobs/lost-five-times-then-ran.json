@@ -1,0 +1,252 @@
+{
+  "attempts": [
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 1,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T20:48:22Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T20:48:21Z",
+            "conclusion": "cancelled",
+            "id": 158004909959,
+            "name": "make check",
+            "runner_id": 0,
+            "started_at": "2026-12-22T20:22:33Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158004909959": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 2,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T21:03:33Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T21:03:30Z",
+            "conclusion": "cancelled",
+            "id": 158023736015,
+            "name": "make check",
+            "runner_id": 0,
+            "started_at": "2026-12-22T20:48:29Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158023736015": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 3,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T21:18:52Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T21:18:51Z",
+            "conclusion": "cancelled",
+            "id": 158034763044,
+            "name": "make check",
+            "runner_id": 0,
+            "started_at": "2026-12-22T21:03:50Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158034763044": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 4,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T21:34:16Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T21:34:15Z",
+            "conclusion": "cancelled",
+            "id": 158046016941,
+            "name": "make check",
+            "runner_id": 0,
+            "started_at": "2026-12-22T21:19:14Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158046016941": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "failure",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 5,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T21:49:38Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T21:49:37Z",
+            "conclusion": "cancelled",
+            "id": 158056970177,
+            "name": "make check",
+            "runner_id": 0,
+            "started_at": "2026-12-22T21:34:36Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {
+        "158056970177": [
+          {
+            "annotation_level": "failure",
+            "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+          },
+          {
+            "annotation_level": "notice",
+            "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+          }
+        ]
+      }
+    },
+    {
+      "run": {
+        "conclusion": "success",
+        "event": "pull_request",
+        "head_branch": "fix/detach-in-pool-says-why",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_attempt": 6,
+        "run_number": 297,
+        "status": "completed",
+        "updated_at": "2026-12-22T22:15:50Z",
+        "workflow_id": 451451183
+      },
+      "jobs": {
+        "jobs": [
+          {
+            "completed_at": "2026-12-22T22:15:49Z",
+            "conclusion": "success",
+            "id": 158067669195,
+            "name": "make check",
+            "runner_id": 1000012751,
+            "started_at": "2026-12-22T22:11:14Z",
+            "status": "completed"
+          }
+        ]
+      },
+      "annotations": {}
+    }
+  ],
+  "branch_runs": {
+    "workflow_runs": [
+      {
+        "conclusion": "success",
+        "created_at": "2026-12-22T20:22:33Z",
+        "head_repository": {
+          "id": 1335519273
+        },
+        "id": 51160699661,
+        "run_number": 297
+      }
+    ]
+  }
+}
